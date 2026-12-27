@@ -32,11 +32,16 @@ struct Input {
 
 class Painter {
     std::unique_ptr<Engine,decltype(&mochi_stop)> js{nullptr,mochi_stop};
-    std::vector<double> data=std::vector<double>(50000);
+    std::vector<double> data=std::vector<double>(8192);
     int count=0;
 
     // Decode the same point/line/cubic/close/ellipse stream as Native/Renderer.swift.
     bool paths(Graphics& canvas, int i, int end) {
+        GraphicsPath path(FillModeWinding);
+        SolidBrush fill(Color(0,0,0));
+        Pen pen(Color(0,0,0),1.f);
+        pen.SetLineCap(LineCapRound,LineCapRound,DashCapRound);
+        pen.SetLineJoin(LineJoinRound);
         while (i<end) {
             if (end-i<4) return false;
             int rgb=int(data[i++]);
@@ -46,7 +51,20 @@ class Painter {
             int length=int(data[i++]);
             if (length<1 || length>end-i) return false;
             int stop=i+length;
-            GraphicsPath path(FillModeWinding);
+            if(width>0) {pen.SetColor(color);pen.SetWidth(width);}
+            else fill.SetColor(color);
+            if(length==5 && data[i]==4) {
+                float x=float(data[i+1]),y=float(data[i+2]),rx=float(data[i+3]),ry=float(data[i+4]);
+                Status status=width>0?canvas.DrawEllipse(&pen,x-rx,y-ry,2*rx,2*ry):
+                                      canvas.FillEllipse(&fill,x-rx,y-ry,2*rx,2*ry);
+                if(status!=Ok)return false;
+                i=stop;continue;
+            }
+            if(length==6 && width>0 && data[i]==0 && data[i+3]==1) {
+                if(canvas.DrawLine(&pen,float(data[i+1]),float(data[i+2]),float(data[i+4]),float(data[i+5]))!=Ok)return false;
+                i=stop;continue;
+            }
+            path.Reset();path.SetFillMode(FillModeWinding);
             PointF cur{},first{};
             while (i<stop) {
                 int op=int(data[i++]);
@@ -73,12 +91,8 @@ class Painter {
                 }
             }
             if (width>0) {
-                Pen pen(color,width);
-                pen.SetLineCap(LineCapRound,LineCapRound,DashCapRound);
-                pen.SetLineJoin(LineJoinRound);
                 if(canvas.DrawPath(&pen,&path)!=Ok) return false;
             } else {
-                SolidBrush fill(color);
                 if(canvas.FillPath(&fill,&path)!=Ok) return false;
             }
         }
@@ -99,6 +113,9 @@ public:
         return count>6 && data[5]>=0 && data[5]<=count-6 &&
             std::all_of(data.begin(),data.begin()+count,[](double n){return std::isfinite(n);});
     }
+    bool hasToy() const {return 6+int(data[5])<count;}
+    double x() const {return data[0];}
+    double y() const {return data[1];}
     int action() const { return int(data[4]); }
     int quiet() const { return int(data[3]); }
     bool sound() const { return data[2]!=0; }
@@ -127,17 +144,54 @@ class Overlay {
     HGDIOBJ previous=nullptr;
     BYTE *bits=nullptr;
     int side=0;
+    POINT offset{};
+    // Keep a single breathing cycle, capped at 1 MiB. Oversized frames
+    // fall back to live drawing. Clear on every input, style or DPI change.
+    std::vector<BYTE> cycle;
+    int frames=0,cursor=0;
+    size_t frameSize() const {return size_t(side)*side*4;}
+    bool present(HWND w,POINT p) {
+        POINT topLeft{p.x+offset.x-side/2,p.y+offset.y-side/2},zero{};
+        SIZE size{side,side};
+        BLENDFUNCTION blend{AC_SRC_OVER,0,255,AC_SRC_ALPHA};
+        return UpdateLayeredWindow(w,nullptr,&topLeft,&size,memory,&zero,0,&blend,ULW_ALPHA)!=FALSE;
+    }
     void release() {
+        clearCycle();
         if(surface) {SelectObject(memory,previous);DeleteObject(surface);}
         surface=nullptr;side=0;
     }
 public:
     ~Overlay(){release();if(memory) DeleteDC(memory);}
+    void clearCycle() {
+        frames=cursor=0;
+        if(!cycle.empty())std::vector<BYTE>().swap(cycle);
+    }
+    bool ready() const {return frames>0 && cursor>=frames;}
+    void capture(bool eco) {
+        if(!side || ready())return;
+        if(!frames) {
+            frames=eco?8:12;
+            if(frameSize()*frames>1024*1024){frames=0;return;}
+            cycle.resize(frameSize()*frames);
+        }
+        memcpy(cycle.data()+frameSize()*cursor++,bits,frameSize());
+    }
+    bool replay(HWND w,POINT p) {
+        if(!ready())return false;
+        memcpy(bits,cycle.data()+frameSize()*(cursor-frames),frameSize());
+        if(++cursor>=2*frames)cursor=frames;
+        return present(w,p);
+    }
     void move(HWND w,POINT p) {
-        if(side) SetWindowPos(w,HWND_TOPMOST,p.x-side/2,p.y-side/2,0,0,SWP_NOSIZE|SWP_NOACTIVATE);
+        if(side) SetWindowPos(w,HWND_TOPMOST,p.x+offset.x-side/2,p.y+offset.y-side/2,0,0,SWP_NOSIZE|SWP_NOACTIVATE);
     }
     bool display(HWND w,Painter& painter,const Input& a,POINT p,float scale) {
-        int half=int(std::ceil((a.size*(0.8+0.56*std::max(1.,a.distance/100.))+4)*scale));
+        // Translate the window instead of uploading transparent padding.
+        // A dragged toy is anchored at the actual hot spot and needs the wide canvas.
+        const bool wide=painter.hasToy();
+        offset=wide?POINT{}:POINT{LONG(std::lround(painter.x()*scale)),LONG(std::lround(painter.y()*scale))};
+        int half=int(std::ceil((a.size*(wide?0.8+0.56*std::max(1.,a.distance/100.):0.75)+4)*scale));
         if(!memory || half<1 || half>2048) return false;
         if(side!=2*half) {
             release();
@@ -154,12 +208,9 @@ public:
             Bitmap image(side,side,side*4,PixelFormat32bppPARGB,bits);
             Graphics canvas(&image);
             canvas.Clear(Color(0,0,0,0));
-            if(!painter.draw(canvas,float(half),float(half),scale,a.size)) return false;
+            if(!painter.draw(canvas,float(half-offset.x),float(half-offset.y),scale,a.size)) return false;
         }
-        POINT topLeft{p.x-half,p.y-half},zero{};
-        SIZE size{side,side};
-        BLENDFUNCTION blend{AC_SRC_OVER,0,255,AC_SRC_ALPHA};
-        return UpdateLayeredWindow(w,nullptr,&topLeft,&size,memory,&zero,0,&blend,ULW_ALPHA)!=FALSE;
+        return present(w,p);
     }
 };
 }

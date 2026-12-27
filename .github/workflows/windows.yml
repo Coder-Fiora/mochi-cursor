@@ -1,7 +1,7 @@
 name: Windows x64
 on:
   push:
-    branches: [main, windows-support]
+    branches: [main, windows-support, windows-perf]
   pull_request:
   workflow_dispatch:
 permissions:
@@ -35,3 +35,6 @@ jobs:
           name: windows-x64
           path: .build/windows/Mochi-*-Windows-x64.zip
           if-no-files-found: error
+      - name: Compare released and current binaries on the same runner
+        if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/windows-perf'
+        run: ./Windows/bench.ps1 -Candidate "$PWD/.build/windows/unpacked/Mochi/Mochi.exe"

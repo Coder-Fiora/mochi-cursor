@@ -47,7 +47,7 @@ class Desktop {
     bool inactive()const {return paused||locked||suspended||menuOpen;}
     void hide() {
         if(shown)ShowWindow(overlay,SW_HIDE);
-        dot.stop();
+        dot.stop();canvas.clearCycle();
         shown=false;lastAction=-1;
         input.down=input.buttons=input.wheel=0;
         input.volume=false;
@@ -68,7 +68,7 @@ class Desktop {
         PlaySoundW(MAKEINTRESOURCEW(purr?113:110+n),instance,SND_RESOURCE|SND_ASYNC|SND_NODEFAULT);
     }
     void sync() {
-        settings.apply(input);
+        settings.apply(input);canvas.clearCycle();
         nextDraw=nextCheck=0;monitor=nullptr;
         updateTray();
         if(inactive()){hide();rate(0);}
@@ -87,7 +87,7 @@ class Desktop {
                 L"红点只替换普通箭头，暂停和退出会恢复。游乐场在浏览器中离线运行，偏好独立保存。\n"
                 L"快捷键 Ctrl + Alt + Shift + M（若未被其他程序占用）。\n\n"
                 L"Mochi Cursor · MIT · 含 QuickJS-ng，详见 LICENSE.txt。",
-                L"麻薯猫 1.2.0",MB_OK|MB_ICONINFORMATION);
+                L"麻薯猫 1.2.1",MB_OK|MB_ICONINFORMATION);
         }
         if(id>=Demo && id<Demo+20){paused=false;input.manual=id-Demo;}
         if(id>=Sound&&id<=Fullscreen) settings.options[10+id-Sound].value^=1;
@@ -131,7 +131,7 @@ class Desktop {
         HMONITOR screen=MonitorFromPoint(pos,MONITOR_DEFAULTTONEAREST);
         if(screen!=monitor) {
             if(!GetMonitorInfoW(screen,&info)){hide();rate(220);return;}
-            monitor=screen;scale=monitorScale(screen);
+            monitor=screen;scale=monitorScale(screen);canvas.clearCycle();
             nextDraw=nextCheck=0;
         }
         if(now>=nextCheck) {
@@ -141,7 +141,7 @@ class Desktop {
         if(blocked){hide();rate(250);return;}
         bool moved=!shown||pos.x!=last.x||pos.y!=last.y;
         if(moved)lastMove=now;
-        if(shown && moved)canvas.move(overlay,pos);
+
         last=pos;
         int buttons=(GetAsyncKeyState(VK_LBUTTON)&0x8000?1:0) |
                     (GetAsyncKeyState(VK_RBUTTON)&0x8000?2:0) |
@@ -152,9 +152,21 @@ class Desktop {
         bool active=now-lastMove<0.14;
         bool eco=settings.enabled(Energy);
         if(active)rate(eco?22:15);
-        if(shown && now<nextDraw && !changed && !input.down && !input.wheel && !input.volume &&
-            input.manual<0 && !(moved && lastAction!=1 && lastAction!=2))return;
-        if(shown && now-lastDraw<0.009 && input.manual<0)return;
+        bool discrete=changed||input.down||input.wheel||input.volume||input.manual>=0;
+        if(moved||buttons||discrete)canvas.clearCycle();
+        bool wake=moved && lastAction!=1 && lastAction!=2;
+        if(shown && !discrete && now<nextDraw && !wake) {
+            if(moved)canvas.move(overlay,pos);
+            return;
+        }
+        if(shown && now-lastDraw<0.009 && !wake && !discrete) {
+            if(moved)canvas.move(overlay,pos);
+            return;
+        }
+        if(canvas.ready() && canvas.replay(overlay,pos)) {
+            lastDraw=now;nextDraw=now+(eco?0.43:0.28);
+            return;
+        }
         input.t=now;
         input.x=pos.x;input.y=pos.y;
         auto& r=info.rcMonitor;
@@ -179,10 +191,12 @@ class Desktop {
         if(id==12 && lastAction!=12)sound(true);
         lastAction=id;
         input.down=input.wheel=0;input.volume=false;input.manual=-1;
-        int interval=active?(eco?52:30):painter.quiet()==2?(eco?330:190):
-            painter.quiet()?(eco?160:100):id>=16?(eco?85:60):(eco?55:32);
+        bool asleep=painter.quiet()==2 && !active;
+        if(asleep)canvas.capture(eco);else canvas.clearCycle();
+        int interval=active?(eco?60:34):asleep?(eco?450:300):
+            painter.quiet()?(eco?230:150):id>=16?(eco?85:60):(eco?55:32);
         lastDraw=now;nextDraw=now+interval*0.00088;
-        if(!active)rate(std::min(interval,160));
+        if(!active)rate(asleep?150:std::min(interval,160));
     }
     static LRESULT CALLBACK dispatch(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
         if(msg==WM_NCCREATE) {

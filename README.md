@@ -2,13 +2,13 @@
 
 让一只小猫跟着你的鼠标跑。点击时它会伸爪，滚动时会打滚，放着不动就会趴下睡觉。支持 **Windows 10/11 x64** 和 **macOS 13+**。
 
-**[下载 Windows 免安装版](https://github.com/Coder-Fiora/mochi-cursor/releases/download/v1.2.0/Mochi-1.2.0-Windows-x64.zip)** · **[下载 Mac 通用版](https://github.com/Coder-Fiora/mochi-cursor/releases/download/v1.1.0/Mochi-1.1.0-Mac-Universal.zip)** · [离线游乐场](https://github.com/Coder-Fiora/mochi-cursor/releases/download/v1.1.0/Playground.html) · [MIT 许可证](LICENSE)
+**[下载 Windows 免安装版](https://github.com/Coder-Fiora/mochi-cursor/releases/download/v1.2.1/Mochi-1.2.1-Windows-x64.zip)** · **[下载 Mac 通用版](https://github.com/Coder-Fiora/mochi-cursor/releases/download/v1.1.0/Mochi-1.1.0-Mac-Universal.zip)** · [离线游乐场](https://github.com/Coder-Fiora/mochi-cursor/releases/download/v1.1.0/Playground.html) · [MIT 许可证](LICENSE)
 
 ![麻薯猫的动作演示](Mochi.gif)
 
 ## Windows
 
-下载并解压 `Mochi-1.2.0-Windows-x64.zip`，双击 **Mochi.exe**。支持 Windows 10 1703 及以上的 x64 系统和 Windows 11 x64。无需单独安装 JavaScript 运行时。此版本未做 Windows 代码签名，下载后可用 Releases 中的 SHA-256 校验文件核对。
+下载并解压 `Mochi-1.2.1-Windows-x64.zip`，双击 **Mochi.exe**。支持 Windows 10 1703 及以上的 x64 系统和 Windows 11 x64。无需单独安装 JavaScript 运行时。此版本未做 Windows 代码签名，下载后可用 Releases 中的 SHA-256 校验文件核对。
 
 - **左键点托盘猫头**暂停或继续。**右键**换装、调灵敏度、试听声音、播放动作、切换节能模式或退出。在隐藏图标中也可以找到猫头。
 - 快捷键为 **Ctrl + Alt + Shift + M**。默认保留系统箭头。可在托盘菜单选择「普通箭头换成红点」，仅在本次运行生效。红点中心为点击位置，文本编辑和缩放等光标仍使用系统样式。

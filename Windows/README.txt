@@ -1,4 +1,4 @@
-Mochi Cursor 1.2.0 · 麻薯猫 Windows x64
+Mochi Cursor 1.2.1 · 麻薯猫 Windows x64
 https://github.com/Coder-Fiora/mochi-cursor
 
 解压后双击 Mochi.exe 即可。无需安装、管理员权限或单独下载运行库。

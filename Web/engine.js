@@ -157,14 +157,18 @@ function draw(key,t,yaw=-.78,coat=0,bones=false,sign=1,transition=null,motion=nu
  const out=[],border=[],parts=[],rig=[],effects=[];
  const add=(arr,col,w,path,alpha=1)=>arr.push(col,alpha,w,path.length,...path);
  const ellipse=(p,rx,ry=rx)=>[4,p[0],p[1],rx,ry];
- const line=(...ps)=>[0,...ps[0].slice(0,2),...ps.slice(1).flatMap(p=>[1,...p.slice(0,2)])];
+ const line=(p,...ps)=>{
+    const path=[0,p[0],p[1]];
+    for(let i=0;i<ps.length;i++)path.push(1,ps[i][0],ps[i][1]);
+    return path;
+ };
  const dot=(arr,p,r,c,ry=r)=>add(arr,c,0,ellipse(p,r,ry));
  const stroke=(arr,c,w,...pts)=>add(arr,c,w,line(...pts));
  const angle=m.yaw, cy=cos(angle),sy=sin(angle),sf=sin(flip),cf=cos(flip);
  const spin=(x,y)=>[x*cf-y*sf,x*sf+y*cf-bounce+tum*12+curl*5];
  function P(p){
     const [x,h,z]=p,depth=z*cy-x*sy;
-    return [...spin(x*cy+z*sy,32-h*.92+.392*depth),depth];
+    const point=spin(x*cy+z*sy,32-h*.92+.392*depth);point.push(depth);return point;
  }
  const H=P(head), C=P(chest), B=P(hip);
  const outline=bones?1.5:2.8;
@@ -531,7 +535,11 @@ function nativeFrame(now,x,y,buttons,down,scroll,volume,nap,size,coat,left,top,r
  let data=draw(s.key,s.t,s.yaw,coat,false,s.sign,s.transition,s.motion);
  let toy=s.drag?yarn(live.travel/36):[];
  let slow=(!s.motion&&!s.transition&&!s.moving&&!buttons&&['idle','sit','sleep'].includes(s.key));
- return new Float64Array([ox,oy,s.sound?1:0,slow?(s.key==='sleep'&&!live.forced?2:1):0,byKey[s.key].id,data.length,...data,...toy]);
+ const packed=new Float64Array(6+data.length+toy.length);
+ packed.set([ox,oy,s.sound?1:0,slow?(s.key==='sleep'&&!live.forced?2:1):0,byKey[s.key].id,data.length]);
+ packed.set(data,6);
+ if(toy.length)packed.set(toy,6+data.length);
+ return packed;
 }
 root.Mochi={configure,clips,byKey,coats,pose,paint,draw,hex,Player,yarn};
 root.nativeFrame=nativeFrame;

@@ -90,6 +90,18 @@ inline bool verify(HWND window) {
             return false;
         }
     }
+    // Exercise a full cached loop and invalidate before the next input.
+    a.size=68;a.t+=12;a.left=a.top=500;a.distance=100;
+    for(int i=0;i<12;i++) {
+        a.t+=0.30;
+        if(!painter.sample(a)||painter.quiet()!=2||!layer.display(window,painter,a,POINT{80,90},1))return false;
+        layer.capture(false);
+    }
+    if(!layer.ready())return false;
+    for(int i=0;i<25;i++)if(!layer.replay(window,POINT{80,90}))return false;
+    layer.clearCycle();a.x+=15;a.t+=8;
+    if(layer.ready()||!match(7))return false;
+    log<<"PASS sleep cache, replay and wake"<<std::endl;
     log<<"PASS click-through flags and layered DIB at 100%, 150%, 200%"<<std::endl;
     return true;
 }
