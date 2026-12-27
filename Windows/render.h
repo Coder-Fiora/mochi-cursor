@@ -52,15 +52,15 @@ class Painter {
                 int op=int(data[i++]);
                 if (op==3) {path.CloseFigure();cur=first;continue;}
                 if (stop-i<2) return false;
-                PointF point(float(data[i]),float(data[i+1]));
+                PointF point{float(data[i]),float(data[i+1])};
                 i+=2;
                 switch(op) {
                 case 0: path.StartFigure();cur=first=point;break;
                 case 1: path.AddLine(cur,point);cur=point;break;
                 case 2: {
                     if (stop-i<4) return false;
-                    PointF q(float(data[i]),float(data[i+1]));
-                    PointF target(float(data[i+2]),float(data[i+3]));
+                    PointF q{float(data[i]),float(data[i+1])};
+                    PointF target{float(data[i+2]),float(data[i+3])};
                     path.AddBezier(cur,point,q,target);
                     cur=target;i+=4;break;
                 }
