@@ -15,6 +15,25 @@ using System.Runtime.InteropServices;
 using System.Diagnostics;
 using System.Threading;
 public class MochiBench {
+    [DllImport("kernel32.dll")] static extern bool QueryProcessCycleTime(IntPtr p,out ulong ticks);
+    [DllImport("kernel32.dll")] static extern bool QueryThreadCycleTime(IntPtr p,out ulong ticks);
+    [DllImport("kernel32.dll")] static extern IntPtr GetCurrentThread();
+    [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr w,out Rect rect);
+    [StructLayout(LayoutKind.Sequential)] struct Rect { public int l,t,r,b; }
+    static double rate = 0;
+    public static void Calibrate(){
+        // Counter-based estimate to cross-check coarse scheduler accounting.
+        var thread=GetCurrentThread();
+        for(int n=0;n<3;n++) {
+            ulong t0,t1;
+            QueryThreadCycleTime(thread,out t0);
+            var clock=Stopwatch.StartNew();
+            while(clock.ElapsedMilliseconds<350)Thread.SpinWait(500);
+            QueryThreadCycleTime(thread,out t1);
+            rate=Math.Max(rate,(t1-t0)/clock.Elapsed.TotalSeconds);
+        }
+        Console.WriteLine("Busy thread clock {0:F3} GHz",rate/1e9);
+    }
     [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
     [DllImport("user32.dll")] public static extern int GetSystemMetrics(int n);
     [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr w);
@@ -26,7 +45,10 @@ public class MochiBench {
         int x=GetSystemMetrics(0)/2,y=GetSystemMetrics(1)/2;
         double work=0,commit=0,peak=0; int n=0, step=0;
         p.Refresh();
+        ulong c0,c1;
+        int left=0,top=0,changes=0;
         double start=p.TotalProcessorTime.TotalSeconds;
+        if(!QueryProcessCycleTime(p.Handle,out c0))throw new Exception("No cycle counter");
         Stopwatch watch=Stopwatch.StartNew();
         while(watch.ElapsedMilliseconds<duration) {
             if(mode=="moving") {
@@ -34,6 +56,10 @@ public class MochiBench {
                 if(!SetCursorPos(x+(int)(180*Math.Cos(u)),y+(int)(126*Math.Sin(u))))throw new Exception("Pointer unavailable");
                 step++;
             }
+            Rect r;
+            if(!GetWindowRect(layer,out r))throw new Exception("No overlay bounds");
+            if(r.l!=left || r.t!=top)changes++;
+            left=r.l;top=r.t;
             if(watch.ElapsedMilliseconds>=100*n) {
                 if(p.HasExited || !IsWindowVisible(layer))throw new Exception("Overlay not visible");
                 p.Refresh(); n++;
@@ -43,12 +69,17 @@ public class MochiBench {
             Thread.Sleep(mode=="moving"?12:40);
         }
         p.Refresh();
+        if(!QueryProcessCycleTime(p.Handle,out c1) || c1<=c0)throw new Exception("Missing cycles");
+        if(mode=="moving" && changes<120)throw new Exception("Overlay did not follow cursor");
+        double busy=100*(c1-c0)/rate/watch.Elapsed.TotalSeconds;
+        Console.WriteLine("CYCLES {0} {1} {2:F2}M/sec coreEstimate={3:F3}% machineEstimate={4:F3}% changes={5}",version,mode,(c1-c0)/watch.Elapsed.TotalSeconds/1e6,busy,busy/Environment.ProcessorCount,changes);
         double cpu=100*(p.TotalProcessorTime.TotalSeconds-start)/watch.Elapsed.TotalSeconds;
         Console.WriteLine("RESULT {0} {1} WS={2:F2} peakWS={3:F2} private={4:F2} MiB oneCore={5:F3}% machine={6:F3}% positionUpdates={7} samples={8}",
             version,mode,work/n/1048576,peak/1048576,commit/n/1048576,cpu,cpu/Environment.ProcessorCount,step,n);
     }
 }
 '@
+[MochiBench]::Calibrate()
 Write-Host "Logical processors $([Environment]::ProcessorCount)"
 $reg='HKCU:\Software\MochiCursor'
 if (Test-Path $reg) { throw 'Benchmark requires a clean profile' }
