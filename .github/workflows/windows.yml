@@ -11,7 +11,7 @@ jobs:
     runs-on: windows-2022
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
       - name: Check shared animation engine
@@ -22,7 +22,7 @@ jobs:
         run: ./Windows/smoke.ps1
       - name: Save render checks
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
           name: windows-checks
           path: |
@@ -30,7 +30,7 @@ jobs:
             .build/windows/preview.png
           if-no-files-found: ignore
       - name: Save portable package
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
           name: windows-x64
           path: .build/windows/Mochi-*-Windows-x64.zip

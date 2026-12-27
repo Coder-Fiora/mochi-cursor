@@ -7,6 +7,9 @@ using System.Runtime.InteropServices;
 public static class MochiSmoke {
     [DllImport("user32.dll", CharSet=CharSet.Unicode)]
     public static extern IntPtr FindWindow(string cls,string caption);
+    [DllImport("user32.dll", EntryPoint="FindWindowW", CharSet=CharSet.Unicode,ExactSpelling=true)]
+    static extern IntPtr FindByClass(string cls, IntPtr title);
+    public static bool Exists(string cls) { return FindByClass(cls, IntPtr.Zero)!=IntPtr.Zero; }
     [DllImport("user32.dll")]
     public static extern bool IsWindowVisible(IntPtr window);
     [DllImport("user32.dll")]
@@ -15,11 +18,11 @@ public static class MochiSmoke {
     public static extern bool PostMessage(IntPtr window,uint msg,IntPtr w,IntPtr l);
 }
 '@
-if (![MochiSmoke]::FindWindow('Shell_TrayWnd',$null)) {
+if (![MochiSmoke]::Exists('Shell_TrayWnd')) {
     Write-Host 'No Explorer notification area on this runner. Only native --verify is available.'
     exit 0
 }
-if ([MochiSmoke]::FindWindow('MochiCursor.Controller.1',$null)) { throw 'Exit the running instance before the smoke test' }
+if ([MochiSmoke]::Exists('MochiCursor.Controller.1')) { throw 'Exit the running instance before the smoke test' }
 $root = Split-Path $PSScriptRoot -Parent
 $exe = Join-Path $root '.build/windows/unpacked/Mochi/Mochi.exe'
 $process = Start-Process -PassThru -FilePath $exe -ArgumentList '--startup'
@@ -29,7 +32,7 @@ try {
         if ($process.HasExited) { throw "Startup failed ($($process.ExitCode))" }
         $controller = [MochiSmoke]::FindWindow('MochiCursor.Controller.1','Mochi Cursor')
         $overlay = [MochiSmoke]::FindWindow('Static','Mochi Cursor')
-        if ($controller -and $overlay -and [MochiSmoke]::IsWindowVisible($overlay)) { break }
+        if ($controller -ne [IntPtr]::Zero -and $overlay -ne [IntPtr]::Zero -and [MochiSmoke]::IsWindowVisible($overlay)) { break }
     }
     foreach ($handle in @($controller,$overlay)) {
         [uint32]$ownerId = 0
