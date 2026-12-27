@@ -38,7 +38,7 @@ $root = Split-Path $PSScriptRoot -Parent
 $exe = Join-Path $root '.build/windows/unpacked/Mochi/Mochi.exe'
 $pointer = [MochiSmoke]::PointerStatus()
 Write-Host "Cursor flags $pointer (-2 means no accessible pointer, 0 means hidden, 1 means visible)"
-$mode = if ($pointer -eq -2 -or $pointer -eq 2) { '--desktop-test' } else { '--startup' }
+$mode = '--startup'
 Write-Host "Testing $mode"
 $process = Start-Process -PassThru -FilePath $exe -ArgumentList $mode
 try {

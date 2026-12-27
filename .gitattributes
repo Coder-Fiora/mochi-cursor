@@ -1,0 +1,9 @@
+# Keep embedded resources and checksums stable across macOS and Windows checkouts.
+*.js text eol=lf
+*.html text eol=lf
+*.css text eol=lf
+*.txt text eol=lf
+*.png binary
+*.ico binary
+*.wav binary
+*.gif binary
