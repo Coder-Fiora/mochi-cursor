@@ -1,0 +1,35 @@
+name: Windows x64
+on:
+  push:
+    branches: [main, windows-support]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Check shared animation engine
+        run: node Tests/engine.cjs
+      - name: Build and test native Windows package
+        run: ./Windows/build.ps1
+      - name: Save render checks
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: windows-checks
+          path: |
+            .build/windows/verify.txt
+            .build/windows/preview.png
+          if-no-files-found: ignore
+      - name: Save portable package
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: windows-x64
+          path: .build/windows/Mochi-*-Windows-x64.zip
+          if-no-files-found: error

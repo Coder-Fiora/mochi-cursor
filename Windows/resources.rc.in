@@ -1,0 +1,31 @@
+#include <windows.h>
+1 ICON "@ROOT@/Windows/Mochi.ico"
+101 RCDATA "@ROOT@/Web/engine.js"
+102 RCDATA "@ROOT@/Playground.html"
+103 RCDATA "@CMAKE_CURRENT_BINARY_DIR@/LICENSE.txt"
+110 WAVE "@ROOT@/Assets/meow.wav"
+111 WAVE "@ROOT@/Assets/chirp.wav"
+112 WAVE "@ROOT@/Assets/soft.wav"
+113 WAVE "@ROOT@/Assets/purr.wav"
+1 VERSIONINFO
+FILEVERSION 1,2,0,0
+PRODUCTVERSION 1,2,0,0
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904B0"
+    BEGIN
+      VALUE "FileDescription", "Mochi Cursor"
+      VALUE "FileVersion", "1.2.0"
+      VALUE "ProductName", "Mochi Cursor"
+      VALUE "ProductVersion", "1.2.0"
+      VALUE "OriginalFilename", "Mochi.exe"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x409, 1200
+  END
+END
