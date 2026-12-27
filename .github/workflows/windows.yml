@@ -18,6 +18,8 @@ jobs:
         run: node Tests/engine.cjs
       - name: Build and test native Windows package
         run: ./Windows/build.ps1
+      - name: Check desktop startup, tray pause and clean exit
+        run: ./Windows/smoke.ps1
       - name: Save render checks
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
