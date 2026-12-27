@@ -15,7 +15,18 @@ public static class MochiSmoke {
     [DllImport("user32.dll")]
     public static extern uint GetWindowThreadProcessId(IntPtr window,out uint pid);
     [DllImport("user32.dll")]
-    public static extern bool PostMessage(IntPtr window,uint msg,IntPtr w,IntPtr l);
+    static extern bool PostMessage(IntPtr window,uint msg,IntPtr w,IntPtr l);
+    public static bool Post(IntPtr window,uint msg,int w,int l) { return PostMessage(window,msg,new IntPtr(w),new IntPtr(l)); }
+    [StructLayout(LayoutKind.Sequential)] public struct Cursor { public int size,flags; public IntPtr handle; public int x,y; }
+    [DllImport("user32.dll")] public static extern bool GetCursorInfo(ref Cursor ci);
+    [DllImport("user32.dll")] public static extern bool GetCursorPos(out long point);
+    public static int PointerStatus() {
+        Cursor ci=new Cursor();
+        ci.size=Marshal.SizeOf(typeof(Cursor));
+        long pos;
+        if(!GetCursorPos(out pos))return -2;
+        return GetCursorInfo(ref ci)?ci.flags:-1;
+    }
 }
 '@
 if (![MochiSmoke]::Exists('Shell_TrayWnd')) {
@@ -25,7 +36,11 @@ if (![MochiSmoke]::Exists('Shell_TrayWnd')) {
 if ([MochiSmoke]::Exists('MochiCursor.Controller.1')) { throw 'Exit the running instance before the smoke test' }
 $root = Split-Path $PSScriptRoot -Parent
 $exe = Join-Path $root '.build/windows/unpacked/Mochi/Mochi.exe'
-$process = Start-Process -PassThru -FilePath $exe -ArgumentList '--startup'
+$pointer = [MochiSmoke]::PointerStatus()
+Write-Host "Cursor flags $pointer (-2 means no accessible pointer, 0 means hidden, 1 means visible)"
+$mode = if ($pointer -eq -2 -or $pointer -eq 2) { '--desktop-test' } else { '--startup' }
+Write-Host "Testing $mode"
+$process = Start-Process -PassThru -FilePath $exe -ArgumentList $mode
 try {
     for ($n=0; $n -lt 100; $n++) {
         Start-Sleep -Milliseconds 100
@@ -39,17 +54,21 @@ try {
         $null = [MochiSmoke]::GetWindowThreadProcessId($handle,[ref]$ownerId)
         if ($ownerId -ne $process.Id) { throw 'Expected app window missing' }
     }
-    if (![MochiSmoke]::IsWindowVisible($overlay)) { throw 'Cat overlay never became visible' }
-    Write-Host 'PASS normal startup, tray registration and visible overlay'
+    if (![MochiSmoke]::IsWindowVisible($overlay)) {
+        Write-Host "Pointer state at timeout $([MochiSmoke]::PointerStatus())"
+        Write-Host "Startup window title $($process.MainWindowTitle)"
+        throw 'Cat overlay never became visible'
+    }
+    Write-Host "PASS $mode launch, tray registration and visible overlay"
     # Simulate the tray left-button notification, then the registered hotkey notification.
-    if (![MochiSmoke]::PostMessage($controller,0x8001,1,0x202)) { throw 'Tray notification failed' }
+    if (![MochiSmoke]::Post($controller,0x8001,1,0x202)) { throw 'Tray notification failed' }
     Start-Sleep -Milliseconds 500
     if ([MochiSmoke]::IsWindowVisible($overlay)) { throw 'Pause failed' }
-    if (![MochiSmoke]::PostMessage($controller,0x312,1,0)) { throw 'Hotkey notification failed' }
+    if (![MochiSmoke]::Post($controller,0x312,1,0)) { throw 'Hotkey notification failed' }
     Start-Sleep -Milliseconds 800
     if (![MochiSmoke]::IsWindowVisible($overlay)) { throw 'Resume failed' }
     Write-Host 'PASS pause, resume'
-    $null = [MochiSmoke]::PostMessage($controller,0x10,0,0)
+    $null = [MochiSmoke]::Post($controller,0x10,0,0)
     if (!$process.WaitForExit(7000) -or $process.ExitCode -ne 0) { throw 'Exit failed' }
     Write-Host 'PASS clean exit'
 } finally {

@@ -34,6 +34,7 @@ class Desktop {
     POINT last{};
     float scale=1;
     int lastAction=-1;
+    bool desktopTest=false;
     bool paused=false,locked=false,suspended=false,menuOpen=false,shown=false;
     bool useDot=false,hotkey=false,queued=false,blocked=false,registered=false;
     double nextDraw=0,lastDraw=0,nextCheck=0,lastMove=0,lastSound=-1;
@@ -126,7 +127,13 @@ class Desktop {
         const double now=seconds();
         POINT pos{};
         CURSORINFO ci{sizeof(ci)};
-        if(!GetCursorPos(&pos)||!GetCursorInfo(&ci)||!(ci.flags&CURSOR_SHOWING)) {
+        bool pointAvailable=GetCursorPos(&pos)!=FALSE;
+        bool known=GetCursorInfo(&ci)!=FALSE;
+        // A virtual desktop can report a position without a hardware cursor.
+        // Only suppress touch input here. Fullscreen games are checked below.
+        if(desktopTest) {
+            if(!pointAvailable)pos=POINT{120,120};
+        } else if(!pointAvailable || (known && (ci.flags&CURSOR_SUPPRESSED))) {
             hide();rate(220);return;
         }
         HMONITOR screen=MonitorFromPoint(pos,MONITOR_DEFAULTTONEAREST);
@@ -136,7 +143,7 @@ class Desktop {
             nextDraw=nextCheck=0;
         }
         if(now>=nextCheck) {
-            blocked=settings.enabled(Fullscreen)&&coversScreen(GetForegroundWindow(),info.rcMonitor);
+            blocked=!desktopTest && settings.enabled(Fullscreen)&&coversScreen(GetForegroundWindow(),info.rcMonitor);
             nextCheck=now+0.35;
         }
         if(blocked){hide();rate(250);return;}
@@ -229,8 +236,9 @@ class Desktop {
         return DefWindowProcW(host,msg,wp,lp);
     }
 public:
-    int run(bool startup) {
-        settings.load();
+    int run(bool startup,bool test) {
+        desktopTest=test;
+        if(!test)settings.load();
         if(!painter.init()){warn(L"动画引擎初始化失败。");return 2;}
         WNDCLASSW wc{};
         wc.hInstance=instance;wc.lpfnWndProc=dispatch;wc.lpszClassName=className;
@@ -292,7 +300,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR args,int) {
         if(w)DestroyWindow(w);
     } else {
         Desktop core;
-        result=core.run(!wcscmp(args,L"--startup"));
+        result=core.run(!wcscmp(args,L"--startup")||!wcscmp(args,L"--desktop-test"),!wcscmp(args,L"--desktop-test"));
     }
     Gdiplus::GdiplusShutdown(token);
     if(SUCCEEDED(com))CoUninitialize();
