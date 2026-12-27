@@ -1,0 +1,16 @@
+name: Windows baseline
+on:
+  push:
+    branches: [windows-perf]
+    paths: ['Windows/bench.ps1', '.github/workflows/profile.yml']
+permissions:
+  contents: read
+jobs:
+  measure:
+    runs-on: windows-2022
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - run: ./Windows/bench.ps1
