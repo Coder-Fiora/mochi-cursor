@@ -1,0 +1,78 @@
+'use strict'
+const assert=require('node:assert/strict');
+require('../Web/engine.js');
+const {Player,clips,draw}=Mochi;
+const sample=(p,t,x=100,mask=0,down=0,scroll=0,vol=false)=>p.update(t,x,100,mask,down,scroll,vol,25);
+for(const [mask,key] of [[1,'left'],[2,'right'],[3,'both'],[4,'both']]){
+ const p=new Player(); sample(p,0);assert.equal(sample(p,.1,100,mask,mask).key,key);
+ for(let j=1;j<60;j++)assert.equal(sample(p,.1+j/60,100,mask).key,key);
+ assert.equal(sample(p,1.11,100,mask).t,.41);assert.equal(sample(p,1.13).key,key);assert.equal(sample(p,1.8).key,'idle');
+ assert.equal(sample(p,2,100,0,mask).key,key);
+}
+{
+ const p=new Player();sample(p,0);sample(p,.1,100,1);const s=sample(p,.15,120,1);
+ assert.equal(s.key,'stretch');assert.ok(s.drag);assert.ok(!sample(p,.2,125,0).drag);
+}
+for(const sign of [1,-1]){
+ const p=new Player();let s=sample(p,12345.15,100,0,0,sign);assert.equal(s.key,'roll');assert.equal(s.sign,sign);
+ s=sample(p,12345.81);assert.equal(s.key,'idle')
+}
+{
+ const p=new Player();let r=sample(p,1,100,0,0,0,true);assert.ok(r.sound);assert.equal(r.key,'meow');
+ assert.ok(!sample(p,1.01,100,0,0,0,true).sound);
+}
+for(const [dist,k] of [[20,'purr'],[150,'dizzy']]){
+ const p=new Player();sample(p,0);let s;for(let i=1;i<=5;i++)s=sample(p,.065*i,100+(i%2)*dist);
+ assert.equal(s.key,k);
+}
+{
+ const p=new Player();
+ for(const [t,k] of [[0,'idle'],[5,'sit'],[23,'lie'],[25.1,'sleep'],[120,'sleep']])assert.equal(sample(p,t).key,k);
+ assert.equal(sample(p,120.1,101).key,'wake');
+ assert.equal(sample(p,122,105).key,'walk');
+ assert.equal(sample(p,122.02,212).key,'run');
+}
+let tests=0,maxX=0,maxY=0;
+for(const k of clips)for(let f=0;f<k.n;f++)for(let z=0;z<8;z++){
+ let d=draw(k.key,f/k.n,z*Math.PI/4,z%8,true);
+ assert.ok(d.every(Number.isFinite));
+ for(let i=0;i<d.length;){
+    let w=d[i+2],end=i+4+d[i+3];i+=4;
+    while(i<end){
+     const op=d[i++];assert.ok(op>=0&&op<=4);if(op===3)continue;
+     for(let n=0;n<(op===2?3:1);n++){
+       let x=Math.abs(d[i++])+w/2,y=Math.abs(d[i++])+w/2;
+       if(op===4){x+=d[i++];y+=d[i++]}
+       maxX=Math.max(maxX,x);maxY=Math.max(maxY,y);
+     }
+    }
+    assert.equal(i,end);
+ }
+ tests++;
+}
+assert.ok(maxX<68&&maxY<68);
+assert.equal(tests,586*8);
+for(let i=0;i<1200;i++){
+ const n=nativeFrame(10001+i/60,i%100,200,Math.floor(i/12)%5,0,0,i%197===0,8,68,i%4,500,300,100,200,-1,false);
+ assert.ok(n.every(Number.isFinite))
+}
+console.log('PASS desktop, paws, drag, roll, volume, shake, sprint, sleep, wake · '+tests+' poses · 1200 live frames');
+{
+  const p=new Player();sample(p,0)
+  let k=sample(p,8.1).key;
+  assert.ok(['scratch','knead','groom','yawn'].includes(k))
+  assert.ok(['run','walk'].includes(sample(p,8.12,105).key))
+  Mochi.configure({antics:false});const q=new Player();sample(q,0)
+  assert.equal(sample(q,8.1).key,'sit')
+  resetPlayer()
+  const args=[99,105,100,0,0,0,false,8,68,1,500,300,100,200,-1,false,[1,3,2,1,100,120,1]];
+  nativeFrame(...args);args[0]+=9
+  assert.equal(nativeFrame(...args)[3],2)
+  const state=restState();resetPlayer();restoreRest(state)
+  args[0]+=23;args[1]+=1;assert.equal(nativeFrame(...args)[4],7)
+  for(let i=0;i<8;i++)for(let pattern=0;pattern<6;pattern++)for(let acc=0;acc<5;acc++){
+    Mochi.configure({pattern,accessory:acc,iris:pattern,band:pattern})
+    const a=draw('idle',.4,-.7,i);assert.ok(a.every(Number.isFinite))
+  }
+  console.log('PASS trick selection and interruption, sleep snapshot, 240 style combinations')
+}

@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Mochi · 麻薯猫</title>
+<style>/*STYLE*/</style>
+</head>
+<body>
+<header>
+ <div class="brand"><div id="logo"></div><b>Mochi</b><span>麻薯猫</span></div>
+ <nav><button id="goPlay" aria-pressed="true"><i data-icon="pointer"></i>游乐场</button><button id="goSheet"><i data-icon="film"></i>动作图鉴</button></nav>
+ <div class="tools"><div id="coats"></div><button id="more" class="round" title="更多毛色与装扮" aria-label="更多毛色与装扮"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-width="1.8"><path d="M9 3a3 3 0 0 0 6 0l7 4-3 5-2-1v10H7V11l-2 1-3-5z"/></svg></button><div class="sep"></div>
+ <button class="round" id="sound" title="喵叫音效"></button>
+ <button class="round" id="settings" title="设置与帮助"><i data-icon="sliders"></i></button></div>
+</header>
+<main id="play">
+ <div id="stage">
+  <div id="loading" title="点击试试加载动作">
+   <svg viewBox="0 0 72 72"><path d="M17 4h25L58 20v43q0 5-5 5H17q-5 0-5-5V9q0-5 5-5Z" fill="#fff" stroke="#d2cec5" stroke-width="1.6"/><path d="M42 4v11q0 5 5 5h11" fill="#eeeae0" stroke="#d2cec5" stroke-width="1.6"/><g fill="#eaa64a" transform="rotate(-15 35 38)"><ellipse cx="24" cy="34" rx="3.3" ry="4.3"/><ellipse cx="31" cy="28" rx="3.4" ry="4.6"/><ellipse cx="40" cy="28" rx="3.4" ry="4.6"/><ellipse cx="47" cy="34" rx="3.3" ry="4.3"/><path d="M26 42Q35 28 45 42Q49 51 38 48Q35 47 32 48Q21 51 26 42Z"/></g><path d="M23 57h24" stroke="#dfdcd5" stroke-width="2.8" stroke-linecap="round"/></svg>
+   <span>meow.txt</span>
+  </div>
+  <div id="toy">
+   <svg viewBox="0 0 126 92"><path d="M43 48Q55 84 84 62T121 70" stroke="white" stroke-width="8" stroke-linecap="round" fill="none"/><path d="M43 48Q55 84 84 62T121 70" stroke="#edac29" stroke-width="3" stroke-linecap="round" fill="none"/></svg>
+   <canvas id="ball"></canvas>
+   <div id="dragLabel"><svg viewBox="0 0 55 36"><path d="M50 3C51 23 26 35 6 21M17 19L5 21L11 32" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>拖动毛线球</div>
+  </div>
+  <canvas id="scene"></canvas><div id="spot" hidden></div>
+ </div>
+ <div id="dock"></div>
+</main>
+<main id="sheet" hidden>
+ <div class="inspector">
+   <section class="preview">
+    <canvas id="model"></canvas>
+    <span class="rotate"><i data-icon="orbit"></i>拖动小猫旋转视角</span>
+   </section>
+   <section class="editor">
+    <div class="row title"><h1 id="clipname"></h1><button class="light small" id="save"><i data-icon="download"></i>导出帧</button></div>
+    <div id="clips"></div>
+    <div class="row bar"><div class="transport"><button id="prev" class="round" title="上一帧 ←"><i data-icon="prev"></i></button><button class="round" id="toggle" title="播放 / 暂停（空格）"></button><button id="next" class="round" title="下一帧 →"><i data-icon="next"></i></button></div>
+    <div id="progress"></div><span id="duration"></span></div>
+    <input type="range" id="timeline" min="0" step="1" value="0" aria-label="选择帧">
+    <div class="row modifiers"><div id="speeds"></div><button class="light" id="bones"><i data-icon="bone"></i>显示骨骼</button></div>
+   </section>
+ </div>
+ <section class="strip">
+   <div class="row"><h2>逐帧预览</h2><span id="frameCount"></span>
+    <button id="saveSheet"><i data-icon="download"></i>导出精灵图</button></div>
+   <div id="frames"></div>
+ </section>
+</main>
+
+<aside id="prefs" hidden>
+ <div class="row"><h2>我的麻薯猫</h2><button id="close" class="round" title="关闭"><i data-icon="close"></i></button></div>
+ <div id="pages"><button>装扮</button><button>偏好设置</button><button>操作指南</button></div>
+ <section id="closet">
+  <div id="portraits"></div>
+  <label>瞳色<div id="eyes" class="swatches"></div></label>
+  <label>花纹<select id="pattern"><option value="0">跟随毛色</option><option value="1">纯色</option><option value="2">虎斑</option><option value="3">奶牛斑</option><option value="4">三花</option><option value="5">重点色</option></select></label>
+  <label>配饰<select id="accessory"><option value="0">小铃铛</option><option value="1">蝴蝶结</option><option value="2">星星发夹</option><option value="3">三角巾</option><option value="4">无配饰</option></select></label>
+  <label id="bandLabel">配饰颜色<div id="bands" class="swatches"></div></label>
+  <button id="surprise" class="light">随机搭配</button>
+ </section>
+ <section id="general">
+  <label>小猫大小 <select id="size"><option value="44">迷你</option><option value="56">小巧</option><option value="68">标准</option><option value="88">大号</option><option value="114">加大</option><option value="142">特大</option></select></label>
+  <label>静止后入睡 <select id="nap"><option value="8">8 秒</option><option value="15">15 秒</option><option value="25">25 秒</option><option value="60">1 分钟</option><option value="180">3 分钟</option></select></label>
+  <label>动作灵敏度<input id="sensitivity" type="range" min="50" max="160" step="5"><output id="senValue"></output></label>
+  <label>跟随距离<input id="distance" type="range" min="50" max="160" step="5"><output id="distValue"></output></label>
+  <label>猫叫声<button id="listen" class="round" title="试听"><i data-icon="sound"></i></button><select id="voiceID"><option value="0">奶猫</option><option value="1">清亮</option><option value="2">轻柔</option><option value="3">随机</option></select></label>
+  <label>轻晃时呼噜<input type="checkbox" id="purr"></label>
+  <label>随机小动作<input type="checkbox" id="antics"></label>
+  <label>节能模式<input type="checkbox" id="energy"></label>
+  <label class="desktop">全屏时自动暂停<input type="checkbox" id="fullscreen"></label>
+  <label class="desktop">保留系统箭头<input type="checkbox" id="arrow"></label>
+  <label class="desktop">暂停桌面跟随<input type="checkbox" id="paused"></label>
+  <label class="desktop">登录时启动<input type="checkbox" id="login"></label>
+ </section>
+ <section class="help" id="tips"></section>
+ <button id="restore" class="light">恢复默认设置</button>
+</aside>
+<div id="notice" role="status" hidden></div>
+<audio id="voice" preload="none"></audio>
+<script>/*ENGINE*/</script>
+<script>/*APP*/</script>
+</body>
+</html>
