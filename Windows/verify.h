@@ -1,9 +1,33 @@
 #pragma once
-#include "render.h"
+#include "system.h"
 #include <fstream>
 namespace mochi {
 inline bool verify(HWND window) {
     std::ofstream log("verify.txt");
+    Settings prefs;
+    Input probe;
+    prefs.apply(probe);
+    HMENU menu=prefs.menu(false,false,true);
+    if(!menu || GetMenuItemCount(menu)<20 || GetMenuItemCount(GetSubMenu(menu,3))!=8 ||
+        GetMenuItemCount(GetSubMenu(menu,13))!=20 || probe.size!=68 || probe.nap!=25)return false;
+    DestroyMenu(menu);
+    for(int n=0;n<3;n++) {
+        RAWMOUSE test{};
+        test.usButtonFlags=USHORT(1<<(n*2));
+        probe.down=0;
+        if(!rawButtons(probe,test) || probe.down!=(1<<n))return false;
+    }
+    RAWMOUSE wheel{};
+    for(int sign:{-1,1}) {
+        wheel.usButtonFlags=RI_MOUSE_WHEEL;wheel.usButtonData=USHORT(sign*120);
+        if(!rawButtons(probe,wheel)||probe.wheel!=sign)return false;
+    }
+    auto dot=makeDot();
+    if(!dot)return false;
+    ICONINFO details{};
+    if(!GetIconInfo(dot,&details)||details.fIcon||!details.xHotspot||!details.yHotspot)return false;
+    DeleteObject(details.hbmMask);DeleteObject(details.hbmColor);DestroyCursor(dot);
+    log<<"PASS menu structure, raw mouse decoding and cursor hotspot"<<std::endl;
     Painter painter;
     if (!painter.init()) {log<<"Engine init failed\n";return false;}
     log<<"Embedded QuickJS engine loaded"<<std::endl;
@@ -27,6 +51,16 @@ inline bool verify(HWND window) {
     a.t+=1;a.wheel=0;a.volume=true;if(!match(14)||!painter.sound())return false;
     a.t+=9;a.volume=false;if(!match(6))return false;
     a.t+=1;a.x+=5;if(!match(7))return false;
+    Input drag;
+    drag.t=a.t+5;
+    if(!painter.sample(drag))return false;
+    drag.t+=0.1;drag.buttons=drag.down=1;
+    if(!painter.sample(drag))return false;
+    drag.t+=0.05;drag.down=0;drag.x=40;
+    if(!painter.sample(drag)||painter.action()!=13)return false;
+    Overlay toy;
+    if(!toy.display(window,painter,drag,POINT{32,45},1.5f))return false;
+    a.t=drag.t+2;
     for(int id=110;id<=113;id++)
         if(resource(id,L"WAVE").substr(0,4)!="RIFF")return false;
     if(resource(102).find("nativeFrame")==std::string::npos||resource(103).empty()) return false;

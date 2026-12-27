@@ -1,18 +1,301 @@
 #include "system.h"
 #include "verify.h"
+#include <wtsapi32.h>
+#include <cwchar>
+
+namespace mochi {
+constexpr auto className=L"MochiCursor.Controller.1";
+constexpr UINT trayMessage=WM_APP+1, reopenMessage=WM_APP+2, redrawMessage=WM_APP+3;
+constexpr DWORD overlayStyle=WS_EX_LAYERED|WS_EX_TOPMOST|WS_EX_TRANSPARENT|WS_EX_NOACTIVATE|WS_EX_TOOLWINDOW;
+
+inline double seconds() {
+    static const double frequency=[](){LARGE_INTEGER n;QueryPerformanceFrequency(&n);return double(n.QuadPart);}();
+    LARGE_INTEGER now;QueryPerformanceCounter(&now);return now.QuadPart/frequency;
+}
+inline HWND makeOverlay(HINSTANCE instance) {
+    return CreateWindowExW(overlayStyle,L"STATIC",L"Mochi Cursor",WS_POPUP,0,0,1,1,nullptr,nullptr,instance,nullptr);
+}
+inline void warn(const wchar_t *body) {
+    MessageBoxW(nullptr,body,L"Mochi Cursor · 麻薯猫",MB_OK|MB_ICONWARNING|MB_SETFOREGROUND);
+}
+class Desktop {
+    HINSTANCE instance=GetModuleHandleW(nullptr);
+    HWND host=nullptr,overlay=nullptr;
+    NOTIFYICONDATAW tray{};
+    UINT taskbarCreated=RegisterWindowMessageW(L"TaskbarCreated");
+    Painter painter;
+    Overlay canvas;
+    Settings settings;
+    CursorDot dot;
+    Speaker speaker;
+    Input input;
+    HMONITOR monitor=nullptr;
+    MONITORINFO info{sizeof(info)};
+    POINT last{};
+    float scale=1;
+    int lastAction=-1;
+    bool paused=false,locked=false,suspended=false,menuOpen=false,shown=false;
+    bool useDot=false,hotkey=false,queued=false,blocked=false,registered=false;
+    double nextDraw=0,lastDraw=0,nextCheck=0,lastMove=0,lastSound=-1;
+    int timerPeriod=0;
+    void rate(int ms) {
+        if(timerPeriod==ms)return;
+        if(timerPeriod)KillTimer(host,1);
+        timerPeriod=ms;
+        if(ms)SetTimer(host,1,ms,nullptr);
+    }
+    bool inactive()const {return paused||locked||suspended||menuOpen;}
+    void hide() {
+        if(shown)ShowWindow(overlay,SW_HIDE);
+        dot.stop();
+        shown=false;lastAction=-1;
+        input.down=input.buttons=input.wheel=0;
+        input.volume=false;
+        speaker.reset();
+    }
+    void updateTray(bool create=false) {
+        wcscpy_s(tray.szTip,paused?L"麻薯猫 · 已暂停 · 左键继续，右键设置":L"麻薯猫 · 左键暂停，右键设置");
+        if(create) registered=Shell_NotifyIconW(NIM_ADD,&tray)!=FALSE;
+        else if(registered)Shell_NotifyIconW(NIM_MODIFY,&tray);
+    }
+    void sound(bool purr) {
+        if(!settings.enabled(Sound)||(purr&&!settings.enabled(Purr)))return;
+        double now=seconds();
+        if(now-lastSound<0.27)return;
+        int n=settings.get(9);
+        if(n==3)n=int(GetTickCount64()%3);
+        lastSound=now;
+        PlaySoundW(MAKEINTRESOURCEW(purr?113:110+n),instance,SND_RESOURCE|SND_ASYNC|SND_NODEFAULT);
+    }
+    void sync() {
+        settings.apply(input);
+        nextDraw=nextCheck=0;monitor=nullptr;
+        updateTray();
+        if(inactive()){hide();rate(0);}
+        else {rate(16);tick();}
+    }
+    void command(int id) {
+        if(id==Quit){DestroyWindow(host);return;}
+        if(id==Pause)paused=!paused;
+        if(id==Playground && !openPlayground())warn(L"无法打开离线游乐场。请检查默认浏览器设置。");
+        if(id==Login && !toggleLogin())warn(L"无法修改当前用户的登录启动项。");
+        if(id==Dot)useDot=!useDot;
+        if(id==Reset){settings=Settings();useDot=false;}
+        if(id==About) {
+            MessageBoxW(host,L"左键托盘猫头暂停或继续，右键可装扮小猫。\n"
+                L"左键、右键和中键分别伸爪，拖动推毛线球，滚轮打滚，快速晃动会转晕，调节音量会喵叫。\n\n"
+                L"红点只替换普通箭头，暂停和退出会恢复。游乐场在浏览器中离线运行，偏好独立保存。\n"
+                L"快捷键 Ctrl + Alt + Shift + M（若未被其他程序占用）。\n\n"
+                L"Mochi Cursor · MIT · 含 QuickJS-ng，详见 LICENSE.txt。",
+                L"麻薯猫 1.2.0",MB_OK|MB_ICONINFORMATION);
+        }
+        if(id>=Demo && id<Demo+20){paused=false;input.manual=id-Demo;}
+        if(id>=Sound&&id<=Fullscreen) settings.options[10+id-Sound].value^=1;
+        if(id>=Choice&&id<Choice+100) {
+            int n=(id-Choice)/10,v=(id-Choice)%10;
+            if(v<int(settings.options[n].labels.size()))settings.options[n].value=v;
+            if(n==9)sound(false);
+        }
+        if(!settings.enabled(Sound))PlaySoundW(nullptr,nullptr,0);
+        if(id==Reset || id>=Choice || (id>=Sound&&id<=Fullscreen))settings.save();
+        sync();
+    }
+    void showMenu() {
+        if(menuOpen||suspended||locked)return;
+        menuOpen=true;hide();rate(0);
+        auto m=settings.menu(paused,useDot,hotkey);
+        POINT p{};GetCursorPos(&p);SetForegroundWindow(host);
+        int cmd=TrackPopupMenuEx(m,TPM_RETURNCMD|TPM_RIGHTBUTTON|TPM_NONOTIFY,p.x,p.y,host,nullptr);
+        PostMessageW(host,WM_NULL,0,0);
+        DestroyMenu(m);
+        menuOpen=false;
+        command(cmd);
+    }
+    void onMouse(HRAWINPUT handle) {
+        if(inactive()||blocked)return;
+        RAWINPUT raw{};UINT bytes=sizeof(raw);
+        if(GetRawInputData(handle,RID_INPUT,&raw,&bytes,sizeof(RAWINPUTHEADER))==UINT(-1)
+            || raw.header.dwType!=RIM_TYPEMOUSE || !rawButtons(input,raw.data.mouse))return;
+        // Mouse reports may arrive at thousands of Hz. Coalesce until the next UI update.
+        if(!queued && (timerPeriod>20 || input.down || input.wheel)) {
+            queued=PostMessageW(host,redrawMessage,0,0)!=FALSE;
+        }
+    }
+    void tick() {
+        if(inactive())return;
+        const double now=seconds();
+        POINT pos{};
+        CURSORINFO ci{sizeof(ci)};
+        if(!GetCursorPos(&pos)||!GetCursorInfo(&ci)||!(ci.flags&CURSOR_SHOWING)) {
+            hide();rate(220);return;
+        }
+        HMONITOR screen=MonitorFromPoint(pos,MONITOR_DEFAULTTONEAREST);
+        if(screen!=monitor) {
+            if(!GetMonitorInfoW(screen,&info)){hide();rate(220);return;}
+            monitor=screen;scale=monitorScale(screen);
+            nextDraw=nextCheck=0;
+        }
+        if(now>=nextCheck) {
+            blocked=settings.enabled(Fullscreen)&&coversScreen(GetForegroundWindow(),info.rcMonitor);
+            nextCheck=now+0.35;
+        }
+        if(blocked){hide();rate(250);return;}
+        bool moved=!shown||pos.x!=last.x||pos.y!=last.y;
+        if(moved)lastMove=now;
+        if(shown && moved)canvas.move(overlay,pos);
+        last=pos;
+        int buttons=(GetAsyncKeyState(VK_LBUTTON)&0x8000?1:0) |
+                    (GetAsyncKeyState(VK_RBUTTON)&0x8000?2:0) |
+                    (GetAsyncKeyState(VK_MBUTTON)&0x8000?4:0);
+        bool changed=buttons!=input.buttons;
+        input.buttons=buttons;
+        input.volume|=speaker.poll(GetTickCount64());
+        bool active=now-lastMove<0.14;
+        bool eco=settings.enabled(Energy);
+        if(active)rate(eco?22:15);
+        if(shown && now<nextDraw && !changed && !input.down && !input.wheel && !input.volume &&
+            input.manual<0 && !(moved && lastAction!=1 && lastAction!=2))return;
+        if(shown && now-lastDraw<0.009 && input.manual<0)return;
+        input.t=now;
+        input.x=pos.x;input.y=pos.y;
+        auto& r=info.rcMonitor;
+        input.left=(pos.x-r.left)/scale;input.top=(pos.y-r.top)/scale;
+        input.right=(r.right-pos.x)/scale;input.bottom=(r.bottom-pos.y)/scale;
+        if(!painter.sample(input)||!canvas.display(overlay,painter,input,pos,scale)) {
+            hide();paused=true;rate(0);updateTray();
+            warn(L"绘制小猫失败，已暂停。请重新打开 Mochi。");
+            return;
+        }
+        if(!shown) {
+            ShowWindow(overlay,SW_SHOWNOACTIVATE);
+            SetWindowPos(overlay,HWND_TOPMOST,0,0,0,0,SWP_NOSIZE|SWP_NOMOVE|SWP_NOACTIVATE);
+            shown=true;
+            if(useDot && !dot.start()) {
+                useDot=false;
+                warn(L"红点模式不可用，保留系统箭头。");
+            }
+        }
+        int id=painter.action();
+        if(painter.sound())sound(false);
+        if(id==12 && lastAction!=12)sound(true);
+        lastAction=id;
+        input.down=input.wheel=0;input.volume=false;input.manual=-1;
+        int interval=active?(eco?52:30):painter.quiet()==2?(eco?330:190):
+            painter.quiet()?(eco?160:100):id>=16?(eco?85:60):(eco?55:32);
+        lastDraw=now;nextDraw=now+interval*0.00088;
+        if(!active)rate(std::min(interval,160));
+    }
+    static LRESULT CALLBACK dispatch(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
+        if(msg==WM_NCCREATE) {
+            auto self=static_cast<Desktop*>(reinterpret_cast<CREATESTRUCTW*>(lp)->lpCreateParams);
+            self->host=w;SetWindowLongPtrW(w,GWLP_USERDATA,LONG_PTR(self));
+        }
+        auto self=reinterpret_cast<Desktop*>(GetWindowLongPtrW(w,GWLP_USERDATA));
+        if(self&&self->overlay)return self->handle(msg,wp,lp);
+        return DefWindowProcW(w,msg,wp,lp);
+    }
+    LRESULT handle(UINT msg,WPARAM wp,LPARAM lp) {
+        if(taskbarCreated && msg==taskbarCreated){updateTray(true);return 0;}
+        switch(msg) {
+        case WM_INPUT:onMouse(HRAWINPUT(lp));break;
+        case WM_TIMER:if(wp==1)tick();return 0;
+        case redrawMessage:queued=false;tick();return 0;
+        case WM_DISPLAYCHANGE:case WM_DPICHANGED:monitor=nullptr;nextCheck=0;return 0;
+        case WM_HOTKEY:if(wp==1&&!menuOpen)command(Pause);return 0;
+        case trayMessage:
+            if(lp==WM_LBUTTONUP && !menuOpen)command(Pause);
+            if(lp==WM_RBUTTONUP || lp==WM_CONTEXTMENU || lp==NIN_KEYSELECT)showMenu();
+            return 0;
+        case reopenMessage:showMenu();return 0;
+        case WM_WTSSESSION_CHANGE:
+            if(wp==WTS_SESSION_LOCK||wp==WTS_SESSION_UNLOCK){locked=wp==WTS_SESSION_LOCK;sync();}
+            return 0;
+        case WM_POWERBROADCAST:
+            if(wp==PBT_APMSUSPEND||wp==PBT_APMRESUMEAUTOMATIC||wp==PBT_APMRESUMESUSPEND) {
+                suspended=wp==PBT_APMSUSPEND;sync();
+            }
+            return TRUE;
+        case WM_QUERYENDSESSION:hide();return TRUE;
+        case WM_ENDSESSION:if(!wp)sync();return 0;
+        case WM_DESTROY:
+            rate(0);hide();
+            Shell_NotifyIconW(NIM_DELETE,&tray);
+            WTSUnRegisterSessionNotification(host);
+            if(hotkey)UnregisterHotKey(host,1);
+            DestroyWindow(overlay);overlay=nullptr;
+            PlaySoundW(nullptr,nullptr,0);
+            PostQuitMessage(0);return 0;
+        }
+        return DefWindowProcW(host,msg,wp,lp);
+    }
+public:
+    int run(bool startup) {
+        settings.load();
+        if(!painter.init()){warn(L"动画引擎初始化失败。");return 2;}
+        WNDCLASSW wc{};
+        wc.hInstance=instance;wc.lpfnWndProc=dispatch;wc.lpszClassName=className;
+        wc.hIcon=LoadIconW(instance,MAKEINTRESOURCEW(1));
+        if(!RegisterClassW(&wc))return 3;
+        host=CreateWindowExW(WS_EX_TOOLWINDOW,className,L"Mochi Cursor",WS_POPUP,
+            0,0,0,0,nullptr,nullptr,instance,this);
+        overlay=makeOverlay(instance);
+        if(!host||!overlay){warn(L"无法创建桌面浮窗。");return 4;}
+        tray.cbSize=sizeof(tray);tray.hWnd=host;tray.uID=1;
+        tray.uFlags=NIF_MESSAGE|NIF_ICON|NIF_TIP;
+        tray.uCallbackMessage=trayMessage;tray.hIcon=wc.hIcon;
+        updateTray(true);
+        if(!registered){warn(L"无法添加托盘图标，请确认资源管理器正在运行。");DestroyWindow(host);return 5;}
+        RAWINPUTDEVICE mouse{1,2,RIDEV_INPUTSINK,host};
+        if(!RegisterRawInputDevices(&mouse,1,sizeof(mouse))) {
+            warn(L"无法接收鼠标滚轮事件，其他跟随和按键仍可使用。");
+        }
+        WTSRegisterSessionNotification(host,NOTIFY_FOR_THIS_SESSION);
+        hotkey=RegisterHotKey(host,1,MOD_CONTROL|MOD_ALT|MOD_SHIFT|MOD_NOREPEAT,'M')!=FALSE;
+        sync();
+        if(!startup) {
+            tray.uFlags|=NIF_INFO;
+            wcscpy_s(tray.szInfoTitle,L"麻薯猫已启动");
+            wcscpy_s(tray.szInfo,L"左键托盘猫头可暂停，右键可以换装、打开游乐场或退出。");
+            tray.dwInfoFlags=NIIF_INFO;
+            Shell_NotifyIconW(NIM_MODIFY,&tray);
+            tray.uFlags&=~NIF_INFO;
+        }
+        MSG msg{};
+        while(GetMessageW(&msg,nullptr,0,0)>0){TranslateMessage(&msg);DispatchMessageW(&msg);}
+        return 0;
+    }
+};
+}
 
 int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR args,int) {
+    using namespace mochi;
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    if(!wcscmp(args,L"--dot-helper"))return guardDot();
+    bool testing=!wcscmp(args,L"--verify");
+    HANDLE mutex=nullptr;
+    if(!testing) {
+        mutex=CreateMutexW(nullptr,FALSE,L"Local\\MochiCursor.Desktop.1");
+        if(!mutex||GetLastError()==ERROR_ALREADY_EXISTS) {
+            if(auto existing=FindWindowW(className,nullptr))PostMessageW(existing,reopenMessage,0,0);
+            if(mutex)CloseHandle(mutex);
+            return 0;
+        }
+    }
+    HRESULT com=CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);
     ULONG_PTR token=0;
     Gdiplus::GdiplusStartupInput gdip;
-    if(Gdiplus::GdiplusStartup(&token,&gdip,nullptr)!=Gdiplus::Ok) return 1;
-    WNDCLASSW wc{};
-    wc.hInstance=instance;wc.lpfnWndProc=DefWindowProcW;wc.lpszClassName=L"Mochi.Check";
-    RegisterClassW(&wc);
-    HWND window=CreateWindowExW(WS_EX_LAYERED|WS_EX_TRANSPARENT|WS_EX_NOACTIVATE|WS_EX_TOOLWINDOW,
-        wc.lpszClassName,L"Mochi",WS_POPUP,0,0,1,1,nullptr,nullptr,instance,nullptr);
-    bool ok=window && mochi::verify(window);
-    DestroyWindow(window);
+    if(Gdiplus::GdiplusStartup(&token,&gdip,nullptr)!=Gdiplus::Ok)return 1;
+    int result=0;
+    if(testing) {
+        HWND w=makeOverlay(instance);
+        result=w&&verify(w)?0:1;
+        if(w)DestroyWindow(w);
+    } else {
+        Desktop core;
+        result=core.run(!wcscmp(args,L"--startup"));
+    }
     Gdiplus::GdiplusShutdown(token);
-    return ok?0:1;
+    if(SUCCEEDED(com))CoUninitialize();
+    if(mutex)CloseHandle(mutex);
+    return result;
 }

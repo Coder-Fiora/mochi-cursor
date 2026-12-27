@@ -17,7 +17,7 @@ target_compile_features(Mochi PRIVATE cxx_std_17 c_std_11)
 target_compile_options(Mochi PRIVATE "$<$<COMPILE_LANGUAGE:C,CXX>:/utf-8>")
 target_compile_definitions(Mochi PRIVATE UNICODE _UNICODE NOMINMAX _WIN32_WINNT=0x0A00)
 target_link_options(Mochi PRIVATE /STACK:8388608)
-target_link_libraries(Mochi PRIVATE qjs gdiplus winmm ole32 uuid shell32 shcore advapi32 dwmapi)
+target_link_libraries(Mochi PRIVATE qjs gdiplus winmm ole32 uuid shell32 shcore advapi32 dwmapi wtsapi32)
 set_property(SOURCE "${CMAKE_CURRENT_BINARY_DIR}/resources.rc" PROPERTY OBJECT_DEPENDS
   "${ROOT}/Web/engine.js;${ROOT}/Playground.html;${ROOT}/Assets/meow.wav;${ROOT}/Assets/chirp.wav;${ROOT}/Assets/soft.wav;${ROOT}/Assets/purr.wav")
 file(READ "${ROOT}/LICENSE" mochi_license)
