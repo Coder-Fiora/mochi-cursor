@@ -8,8 +8,13 @@ inline bool verify(HWND window) {
     Input probe;
     prefs.apply(probe);
     HMENU menu=prefs.menu(false,false,true);
-    if(!menu || GetMenuItemCount(menu)<20 || GetMenuItemCount(GetSubMenu(menu,3))!=8 ||
+    if(!menu || GetMenuItemCount(menu)<20 || GetMenuItemCount(GetSubMenu(menu,3))!=14 ||
         GetMenuItemCount(GetSubMenu(menu,13))!=20 || probe.size!=68 || probe.nap!=25)return false;
+    for(int n=0;n<10;n++) {
+        auto sub=GetSubMenu(menu,3+n);
+        for(int j=0;j<GetMenuItemCount(sub);j++)
+            if(j>=choiceStride || GetMenuItemID(sub,j)!=UINT(Choice+n*choiceStride+j))return false;
+    }
     DestroyMenu(menu);
     for(int n=0;n<3;n++) {
         RAWMOUSE test{};
@@ -70,7 +75,7 @@ inline bool verify(HWND window) {
         Graphics canvas(&sheet);
         canvas.Clear(Color(255,246,242,232));
         for(int id=0;id<20;id++) {
-            a.t+=6;a.manual=id;a.coat=id%8;a.accessory=id%5;
+            a.t+=6;a.manual=id;a.coat=id%14;a.accessory=id%5;
             if(!match(id))return false;
             a.t+=0.18;a.manual=-1;
             if(!match(id) || !painter.draw(canvas,float(id%5*160+80),float(id/5*160+80),1,118,true))return false;

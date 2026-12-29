@@ -87,12 +87,12 @@ class Desktop {
                 L"红点只替换普通箭头，暂停和退出会恢复。游乐场在浏览器中离线运行，偏好独立保存。\n"
                 L"快捷键 Ctrl + Alt + Shift + M（若未被其他程序占用）。\n\n"
                 L"Mochi Cursor · MIT · 含 QuickJS-ng，详见 LICENSE.txt。",
-                L"麻薯猫 1.2.1",MB_OK|MB_ICONINFORMATION);
+                L"麻薯猫 1.3.0",MB_OK|MB_ICONINFORMATION);
         }
         if(id>=Demo && id<Demo+20){paused=false;input.manual=id-Demo;}
         if(id>=Sound&&id<=Fullscreen) settings.options[10+id-Sound].value^=1;
-        if(id>=Choice&&id<Choice+100) {
-            int n=(id-Choice)/10,v=(id-Choice)%10;
+        if(id>=Choice&&id<Choice+10*choiceStride) {
+            int n=(id-Choice)/choiceStride,v=(id-Choice)%choiceStride;
             if(v<int(settings.options[n].labels.size()))settings.options[n].value=v;
             if(n==9)sound(false);
         }

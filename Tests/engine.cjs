@@ -70,9 +70,23 @@ console.log('PASS desktop, paws, drag, roll, volume, shake, sprint, sleep, wake 
   assert.equal(nativeFrame(...args)[3],2)
   const state=restState();resetPlayer();restoreRest(state)
   args[0]+=23;args[1]+=1;assert.equal(nativeFrame(...args)[4],7)
-  for(let i=0;i<8;i++)for(let pattern=0;pattern<6;pattern++)for(let acc=0;acc<5;acc++){
+  for(let i=0;i<Mochi.coats.length;i++)for(let pattern=0;pattern<6;pattern++)for(let acc=0;acc<5;acc++){
     Mochi.configure({pattern,accessory:acc,iris:pattern,band:pattern})
     const a=draw('idle',.4,-.7,i);assert.ok(a.every(Number.isFinite))
   }
-  console.log('PASS trick selection and interruption, sleep snapshot, 240 style combinations')
+  console.log('PASS trick selection and interruption, sleep snapshot, 420 style combinations')
 }
+Mochi.configure({pattern:0,iris:0,band:0,accessory:0})
+assert.deepEqual(Mochi.coats.slice(8).map(c=>c[0]),['柴犬','柯基','垂耳兔','仓鼠','小狐狸','小熊猫'])
+for(let coat=8;coat<14;coat++){
+  for(const clip of clips)for(let j=0;j<clip.n;j++){
+    const d=draw(clip.key,j/clip.n,j*Math.PI/7,coat)
+    assert.ok(d.length<8186 && d.every(Number.isFinite))
+  }
+  for(let j=0;j<60;j++){
+    const legs=Mochi.pose('run',j/60,0,1,coat).legs
+    assert.ok(legs.every(l=>l.end[1]>=5.5))
+    if(coat===10)assert.equal(legs[0].end[1],legs[1].end[1])
+  }
+}
+console.log('PASS 3516 new pet frames, stride height and rabbit hop')

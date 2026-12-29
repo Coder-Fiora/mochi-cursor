@@ -122,7 +122,7 @@ select{appearance:none;padding-right:28px;background:white url("data:image/svg+x
 #portraits{display:grid;grid-template-columns:repeat(4,1fr);gap:5px;margin-bottom:10px}
 #portraits button{flex-direction:column;gap:0;padding-bottom:6px;font-size:12px;background:#f6f4ee;border:1.5px solid transparent;border-radius:12px}
 #portraits button[aria-pressed=true]{background:#ffedc8;border-color:#efb332}
-#portraits canvas{width:100%;max-width:68px;aspect-ratio:1}
+#portraits canvas{width:100%;max-width:61px;aspect-ratio:1}
 .swatches{display:flex;gap:8px}.swatches button{width:21px;height:21px;border-radius:50%;box-shadow:inset 0 0 0 1px #35220713}
 .swatches button[aria-pressed=true]{outline:1.75px solid #35302c;outline-offset:2px}
 #more.custom,#more[aria-pressed=true]{background:#ffdf97}
@@ -145,7 +145,7 @@ select{appearance:none;padding-right:28px;background:white url("data:image/svg+x
 <header>
  <div class="brand"><div id="logo"></div><b>Mochi</b><span>麻薯猫</span></div>
  <nav><button id="goPlay" aria-pressed="true"><i data-icon="pointer"></i>游乐场</button><button id="goSheet"><i data-icon="film"></i>动作图鉴</button></nav>
- <div class="tools"><div id="coats"></div><button id="more" class="round" title="更多毛色与装扮" aria-label="更多毛色与装扮"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-width="1.8"><path d="M9 3a3 3 0 0 0 6 0l7 4-3 5-2-1v10H7V11l-2 1-3-5z"/></svg></button><div class="sep"></div>
+ <div class="tools"><div id="coats"></div><button id="more" class="round" title="切换宠物与装扮" aria-label="切换宠物与装扮"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-width="1.8"><path d="M9 3a3 3 0 0 0 6 0l7 4-3 5-2-1v10H7V11l-2 1-3-5z"/></svg></button><div class="sep"></div>
  <button class="round" id="sound" title="喵叫音效"></button>
  <button class="round" id="settings" title="设置与帮助"><i data-icon="sliders"></i></button></div>
 </header>
@@ -190,7 +190,7 @@ select{appearance:none;padding-right:28px;background:white url("data:image/svg+x
  <div class="row"><h2>我的麻薯猫</h2><button id="close" class="round" title="关闭"><i data-icon="close"></i></button></div>
  <div id="pages"><button>装扮</button><button>偏好设置</button><button>操作指南</button></div>
  <section id="closet">
-  <div id="portraits"></div>
+  <div id="portraits" aria-label="宠物与毛色"></div>
   <label>瞳色<div id="eyes" class="swatches"></div></label>
   <label>花纹<select id="pattern"><option value="0">跟随毛色</option><option value="1">纯色</option><option value="2">虎斑</option><option value="3">奶牛斑</option><option value="4">三花</option><option value="5">重点色</option></select></label>
   <label>配饰<select id="accessory"><option value="0">小铃铛</option><option value="1">蝴蝶结</option><option value="2">星星发夹</option><option value="3">三角巾</option><option value="4">无配饰</option></select></label>
@@ -198,7 +198,7 @@ select{appearance:none;padding-right:28px;background:white url("data:image/svg+x
   <button id="surprise" class="light">随机搭配</button>
  </section>
  <section id="general">
-  <label>小猫大小 <select id="size"><option value="44">迷你</option><option value="56">小巧</option><option value="68">标准</option><option value="88">大号</option><option value="114">加大</option><option value="142">特大</option></select></label>
+  <label>宠物大小 <select id="size"><option value="44">迷你</option><option value="56">小巧</option><option value="68">标准</option><option value="88">大号</option><option value="114">加大</option><option value="142">特大</option></select></label>
   <label>静止后入睡 <select id="nap"><option value="8">8 秒</option><option value="15">15 秒</option><option value="25">25 秒</option><option value="60">1 分钟</option><option value="180">3 分钟</option></select></label>
   <label>动作灵敏度<input id="sensitivity" type="range" min="50" max="160" step="5"><output id="senValue"></output></label>
   <label>跟随距离<input id="distance" type="range" min="50" max="160" step="5"><output id="distValue"></output></label>
@@ -239,7 +239,13 @@ const coats=[
  ['海盐布偶',0xffeedd,0xead5c8,0x8b7067,0xec9d98,0x79d0ff,0xfff9ed,0x77554d,0x699ab3],
  ['焦糖三花',0xfff6e7,0xefdecb,0x734037,0xf79a89,0x76ac7f,0xfff9ec,0x353039,0xca4c44],
  ['奶牛牛',0xfffdf3,0xebe2db,0x34303c,0xeb9c9b,0xffbc38,0xfffaf5,0x272633,0x549aa5],
- ['银虎斑美短',0xbcc1c6,0x999da3,0x555564,0xf78e8f,0xa8d77c,0xfff7e6,0x515259,0x375f85]
+ ['银虎斑美短',0xbcc1c6,0x999da3,0x555564,0xf78e8f,0xa8d77c,0xfff7e6,0x515259,0x375f85],
+ ['柴犬',0xe68c3b,0xc86528,0x422821,0xfc9b85,0x503025,0xfff2d9,0x903f1f,0x247f77],
+ ['柯基',0xf2ae50,0xd87a31,0x392621,0xffaba3,0x593122,0xfffaef,0xa9572a,0xe75147],
+ ['垂耳兔',0xfff2e6,0xe7c5b2,0x744a49,0xf993a4,0x914a55,0xffffff,0xd09e86,0xe45e94],
+ ['仓鼠',0xe7af72,0xc18452,0x66372c,0xfb9990,0x4b2b27,0xfff1d8,0xb16d40,0x61a986],
+ ['小狐狸',0xf36a27,0xc44120,0x44282a,0xffac83,0x783a21,0xfff5dd,0x982a1a,0x388279],
+ ['小熊猫',0xc94b28,0x972f20,0x36212a,0xf69a86,0x513224,0xfff1d6,0x84321f,0x34978e]
 ];
 let style={iris:0,pattern:0,band:0,accessory:0,sensitivity:100,distance:100,antics:true};
 function configure(p){
@@ -257,7 +263,9 @@ pulse=(a,b,c,d,t)=>sm(a,b,t)*(1-sm(c,d,t)),delta=(a,b)=>atan2(sin(b-a),cos(b-a))
 const vadd=(a,b)=>a.map((x,i)=>x+b[i]),lerp=(a,b,t)=>a.map((x,i)=>mix(x,b[i],t));
 const ink=0x26212b,gold=0xffb72b,cream=0xfffdf7,rose=0xff7569;
 function faceVisible(a){return cos(a) > -.25}
-function pose(key,t,yaw,sign=1){
+function pose(key,t,yaw,sign=1,coat=0){
+ const corgi=coat===9,bunny=coat===10,ham=coat===11;
+ const low=corgi?5.8:ham?7.8:bunny?4:0;
  const a=t*tau, beat=sin(a), bob=sin(2*a), run=key==='run', gait=run||key==='walk';
  const fall=key==='dizzy', roll=key==='roll', purr=key==='purr', waking=key==='wake';
  let lie=key==='lie'?sm(.05,.72,t):key==='sleep'?1:waking?1-sm(.2,.58,t):0;
@@ -271,7 +279,9 @@ function pose(key,t,yaw,sign=1){
  let tum=fall?pulse(.27,.4,.79,.98,t):0, curl=roll?pulse(0,.19,.81,1,t):0;
  let joy=purr?pulse(.02,.15,.79,.99,t):0;
  let spin=fall?sm(.04,.4,t):purr?sm(.24,.78,t):0;
- let bounce=run?3.6*(1-cos(2*a)):gait?1.2*(1-cos(2*a)):fall?11*pulse(.18,.26,.27,.38,t):roll?9*sin(pi*t)**2:0;
+ // One extended flight and a shorter gathered flight per stride.
+ const flight=u=>sin(pi*clamp(u))**2;
+ let bounce=run?(bunny?11:ham?3:corgi?4:6)*flight((t-.78+(t<.2?1:0))/.25)+2*flight((t-.33)/.13):gait?1.2*(1-cos(2*a)):fall?11*pulse(.18,.26,.27,.38,t):roll?9*sin(pi*t)**2:0;
  let breath=beat*(key==='sleep'?1.1:.74);
  let headTilt=(key==='idle'||sit)?.095*beat:0;
  let flip=roll?sign*tau*(.35*t+.65*sm(.04,.96,t)):fall?-1.57*tum+.13*sin(a*5)*tum:0;
@@ -285,9 +295,21 @@ function pose(key,t,yaw,sign=1){
  headTilt+=groom*(-.27+.12*sin(3*a))+scratch*(.26+.09*sin(7*a))+knead*.1*sin(3*a)-yawn*.12;
  let hip=[0,27+breath-sit*13-lie*14+stretch*6-5*curl, -16+sit*4+lie*4+curl*7];
  let chest=[0,29+breath-sit-lie*16-stretch*16+pa*5+yell*3,14-sit*12-lie*4+stretch*2-curl*5];
- if(run){hip[1]+=sin(a)*4;chest[1]-=sin(a)*3;hip[2]-=cos(a)*3;}
+ const standing=(1-lie)*(1-sit)*(1-tum)*(1-curl);
+ const reach=(corgi?3:ham?-5:bunny?-2:0)*standing;
+ hip[2]-=reach;chest[2]+=reach;
+ hip[1]-=low*standing;chest[1]-=low*standing;
+ if(run){
+   const pitch=sin(a+.45);
+   hip[1]+=pitch*3;chest[1]-=pitch*3;
+   hip[2]-=cos(a*2)*1.7;chest[2]+=cos(a*2)*1.7;
+ }
  let head=[sin(a*6)*joy*1.35,49+breath*1.4+sit*2-lie*30-stretch*25+pa*6+yell*8-15*curl,22-sit*15+lie-stretch*1.5+curl*1.5];
- if(gait)head[1]+=1.4*cos(a*2)-(run?6:1),head[2]+=run?6:2;
+ head[1]-=low*standing;head[2]+=reach;
+ if(run){
+   head[1]-=5+sin(a+.1)*2.6;head[2]+=5+cos(a*2-.4)*1.6;
+   headTilt+=sin(a)*.054;
+ }else if(gait){head[1]+=1.4*cos(a*2)-1;head[2]+=2;}
  if(waking) head[1]+=pulse(.05,.22,.26,.55,t)*6;
  head[1]+=yawn*6-groom*(5+2*sin(3*a))-scratch*4-knead*(9+1.6*cos(6*a));
  head[0]+=-groom*3+scratch*4+knead*1.7*sin(3*a);
@@ -297,11 +319,19 @@ function pose(key,t,yaw,sign=1){
  let legs=[];
  for(const front of [false,true]) for(const side of [-1,1]){
    let root=vadd(front?chest:hip,[side*7,0,0]);
-   let phase=a+(side<0?pi:0)+(front?0:pi);
-   if(run)phase=a+(front?0:pi)+side*.39;
-   let swing=gait?sin(phase)*(run?15:8):0;
-   let lift=gait?max(0,cos(phase))*(run?10:6):0;
-   let end=[side*(8.3+sit*(front?-1:2)),5.5+lift,(front?16:-14)+swing];
+   const phase=a+(side<0?pi:0)+(front?0:pi);
+   let swing=gait?sin(phase)*8:0;
+   let lift=gait?max(0,cos(phase))*6:0;
+   if(run){
+     // Loaded paw sweeps backwards on the ground. Fold on recovery and
+     // extend before landing. Stagger left/right landings except in a hop.
+     const u=(t+1-(front?0:.44)-side*(bunny?0:.042))%1;
+     const v=clamp((u-.295)/.705), stride=ham?6:corgi?9:bunny?10:12;
+     // Keep the foot moving back through touchdown and toe-off.
+     swing=stride*(u<.295?1-2*u/.295:-cos(pi*v)-.53*sin(tau*v));
+     lift=(ham?5:corgi?7:10)*sin(pi*v)**2;
+   }
+   let end=[side*(8.3+sit*(front?-1:2)),5.5+lift,(front?16+reach:-14-reach)+swing];
    if(front)end[2]+=-sit*11+lie*9+stretch*22;
    else end[2]+=sit*8-lie-stretch*6;
    const active=front&&(key==='both'||(side<0?key==='left':key==='right'));
@@ -334,6 +364,13 @@ function pose(key,t,yaw,sign=1){
     bend=mix(bend,1.3+3.6*u,curl);
     let side=.15+.51*sin(a-u*2)*u+floor*(1.35-u*.17);
     let prev=tail[i-1],len=3.98;
+    if(coat===8){len=2.65;bend=.22+u*5.15;side=.48+.22*sin(a);}
+    if(corgi||bunny||ham){len=ham?.61:1.25;bend=.32+.28*sin(a);side=.42*sin(a*2);}
+    if(coat>=12){
+      len=coat===13?2.64:2.98;side+=.23*sin(a-2*u);
+      bend=mix(bend,.15+.75*sin(u*2.5)+.3*sin(a-u*3),1-floor);
+      if(coat===13)bend-=.46*(1-floor);
+    }
     let next=vadd(prev,[len*cos(bend)*sin(side),len*sin(bend),-len*cos(bend)*cos(side)]);
     next[1]=max(4,next[1]); tail.push(next);
  }
@@ -342,9 +379,12 @@ function pose(key,t,yaw,sign=1){
 // Commands: RGB, opacity, stroke width (0 = solid), path length, path.
 // 0 move, 1 line, 2 cubic, 3 close, 4 ellipse. Coordinates use a 128-unit square.
 function draw(key,t,yaw=-.78,coat=0,bones=false,sign=1,transition=null,motion=null){
- const m=pose(key,t,yaw,sign);
+ const dog=coat===8||coat===9, bunny=coat===10, ham=coat===11, fox=coat===12, panda=coat===13;
+ const m=pose(key,t,yaw,sign,coat);
  if(transition){
-   const old=transition.from,q=transition.amount;
+   const prior=transition.prev;
+   const old=coat>=8&&prior?pose(prior.key,prior.t,prior.yaw,prior.sign,coat):transition.from;
+   const q=transition.amount;
    for(let k of ['head','chest','hip'])m[k]=lerp(old[k],m[k],q);
    for(let k of ['headTilt','bounce','lie','blink','curl'])m[k]=mix(old[k],m[k],q);
    m.legs.forEach((leg,i)=>{for(let k of ['root','mid','end'])leg[k]=lerp(old.legs[i][k],leg[k],q)});
@@ -408,13 +448,19 @@ function draw(key,t,yaw=-.78,coat=0,bones=false,sign=1,transition=null,motion=nu
    const t0=pts[i-1],t1=pts[i];
    part(t1[2]-.4,buf=>{
       let col=pattern>=3?(pattern===4&&i>8?0xe69039:patch):pattern===2&&coat?(i>=10?muzzle:i%4<2?stripe:shade):shade;
-      limb(buf,t0,t1,4.5-2.0*(i/12)**2,col);
+      let width=4.5-2.0*(i/12)**2;
+      if(coat===8){width=5.5;col=i>=8?muzzle:fur;}
+      if(coat===9||bunny||ham){width=ham?4:6.8;col=muzzle;}
+      if(fox){width=4+7*sin(pi*i/13);col=i>8?muzzle:fur;}
+      if(panda){width=7+2*sin(pi*i/13);col=Math.floor((i-1)/2)%2?0xffb560:shade;}
+      limb(buf,t0,t1,width,col);
    });
  }
  // The spine is covered by a continuous rounded silhouette between hips and shoulders.
  bone(B,C,H);
  part((B[2]+C[2])/2,buf=>{
-    limb(buf,B,C,14.35,fur);sphere(buf,B,16.2,fur,15.25);sphere(buf,C,14.9,fur,14.3);
+    limb(buf,B,C,ham?17:14.35,fur);sphere(buf,B,ham?19:16.2,fur,ham?17:15.25);sphere(buf,C,ham?17:14.9,fur,14.3);
+    if((ham||coat===9||panda)&&cy>0)dot(buf,[C[0],C[1]+4],12,panda?dark:muzzle,10);
     if(pattern===3||pattern===4){
        dot(buf,B,11,patch,10.5);
        dot(buf,lerp(B,C,.61),8.1,pattern===4?0xf19741:patch,9.1);
@@ -449,12 +495,12 @@ function draw(key,t,yaw=-.78,coat=0,bones=false,sign=1,transition=null,motion=nu
  });
  for(let l of legs){
    const p=P(l.root),q=P(l.mid),r=P(l.end),near=p[2]+l.pad*60+l.cleaning*65;
-   const high=near>=(l.front?C:B)[2]-.1, col=high?fur:shade;
+   const high=near>=(l.front?C:B)[2]-.1, col=panda?dark:high?fur:shade;
    bone(l.front?C:B,p,q,r);
    part(near+1,buf=>{
       limb(buf,p,q,l.front?5.65:7.85,col);
-      limb(buf,q,r,l.front?5.15:5.85,col);
-      sphere(buf,r,6.35,col,5.35+l.pad*1.2);
+      limb(buf,q,r,l.front?5.15:5.85,fox?dark:col);
+      sphere(buf,r,6.35,fox?dark:dog?muzzle:ham?0xffc1a9:col,5.35+l.pad*1.2);
       if(l.pad>.48){
         dot(buf,[r[0],r[1]+1.45],2.52,ear,2.05);
         for(let j=-1;j<2;j++)dot(buf,[r[0]+j*2.85,r[1]-2.5+abs(j)*.8],1.07,ear);
@@ -469,9 +515,14 @@ function draw(key,t,yaw=-.78,coat=0,bones=false,sign=1,transition=null,motion=nu
  function earShape(s,inside){
     const twitch=sin(a*3+s)*1.4+sin(a*5+s)*joy*3+(m.earKick||0)*(s===1?3.6:1.5)+3*sm(.02,.06,t)*(1-sm(.06,.12,t))*(s===1?1:0);
     const x=s*(11+3*abs(face))-sx*3;
-    const high= -28+lie*4+sx*s*3+twitch;
+    const high= (fox?-31+4*tum:coat===9?-30+3*tum:coat===8?-25:-28)+lie*4+sx*s*3+twitch;
     const tip=x+s*(2.4+lie*5+joy*2);
     if(!inside)bone(H,F(x,-9),F(tip,high));
+    if(dog||fox){
+       const base=inside?5:10,top=high+(inside?6:0),u=tip+s*(coat===9?4:1);
+       return [0,...F(x-s*base,-9),2,...F(x-s*base,top+9),...F(u-s*3,top-2),...F(u,top),
+         2,...F(u+s*4,top+1),...F(x+s*base,-12),...F(x+s*base*.5,-5),3];
+    }
     return inside?
      [0,...F(x-s*4,-12),1,...F(tip,-21+lie*2+twitch),2,...F(x+s*3,-20),...F(x+s*4,-15),...F(x+s*3,-10),3]:
      [0,...F(x-s*11,-11),2,...F(tip-s*9,high+8),...F(tip-s*2,high-3),...F(tip,high),
@@ -479,9 +530,29 @@ function draw(key,t,yaw=-.78,coat=0,bones=false,sign=1,transition=null,motion=nu
  }
  part(H[2]+5,buf=>{
     for(let s of [-1,1]){
+       if(ham||panda){
+         const p=F(s*14-sx*3,-13+sin(2*a+s)*.9);
+         bone(H,p);sphere(buf,p,panda?9:7,panda?muzzle:fur);
+         dot(buf,p,panda?6:4.7,panda?dark:ear);
+         continue;
+       }
+       if(bunny)continue;
+       if(fox)shape(buf,dark,earShape(s,false),2);
        shape(buf,pattern>=3?(s>0&&pattern===4?0xf19741:patch):fur,earShape(s,false));
        if(face>-.25)add(buf,ear,0,earShape(s,true));
     }
+    function floppyEars(behind){
+      for(const s of [-1,1]){
+        const fl=sin(a*2-.65+s*.28)*(key==='run'?4:1.25);
+        const root=F(s*13,-11),mid=F(s*21-sx*5,-6),end=F(s*(23+fl*.6)-sx*10,14+fl-6*lie);
+        if((s*sx>.36)!==behind)continue;
+        bone(root,mid,end);
+        const path=[0,...root,2,...F(s*19,-16),...mid,...end];
+        shape(buf,shade,path,11);add(buf,0xffdccc,9,path);
+        stroke(buf,0xf9a8ae,3.9,F(s*21-sx*6,-2),end);
+      }
+    }
+    if(bunny)floppyEars(true);
     const hp=[0,...F(-20,0),2,...F(-20,-11),...F(-12,-16.2),...F(0,-16.2),2,...F(13,-16.2),...F(20,-10),...F(20,0),
       2,...F(23,13),...F(12,17),...F(0,17),2,...F(-12,17),...F(-23,13),...F(-20,0),3];
     add(buf,shade,1.8,hp);
@@ -498,6 +569,34 @@ function draw(key,t,yaw=-.78,coat=0,bones=false,sign=1,transition=null,motion=nu
         add(buf,color,0,[0,...patchPoint(-6,-9),2,...patchPoint(1,-14),...patchPoint(11,-6),...patchPoint(7,4),
           2,...patchPoint(5,11),...patchPoint(-5,11),...patchPoint(-5,3),3]);
       }
+    }
+    if(bunny)floppyEars(false);
+    if(coat>=8 && face>-.05){
+      const mx=fx*1.18,my=fy+3;
+      if(coat===9) add(buf,muzzle,0,[0,...F(mx-5,my),1,...F(fx*.5,-15),1,...F(mx+5,my),3]);
+      for(const s of [-1,1]){
+        const vis=cos(gaze+s*.455);
+        if(vis<.02)continue;
+        const ex=17.3*sin(gaze+s*.455);
+        if(fox&&vis>.30){
+          const edge=mx+(s*20-mx)*min(1,vis*1.5),base=mx+(edge-mx)*.48;
+          add(buf,muzzle,0,[0,...F(base,my+5),2,...F(edge,my+6),...F(edge,fy),...F(edge,-1),
+            2,...F(edge,fy+5),...F(base,fy+1),...F(mx,my),3]);
+        }
+        if(ham||fox||panda||dog){
+          const cx=clamp(mx+s*(dog?6:9)*vis,-14,14);
+          dot(buf,F(cx,my+1),min(19-abs(cx),dog?9:10),muzzle,ham?8:6.5);
+        }
+        if(panda){
+          dot(buf,F(ex,fy-1.2),6.5*vis,0x622d25,6.5);
+          dot(buf,F(ex*.91,fy-8),3.4*vis,muzzle,2.1);
+          stroke(buf,muzzle,2.8,F(ex+s*4,fy+.5),F(ex+s*6,fy+4));
+        }
+        if(coat===8)dot(buf,F(ex*.88,fy-9),2.8*vis,muzzle,1.7);
+        if(ham)dot(buf,F(s*14+sx*2,fy+3),3.8,0xffb3a0,2.1);
+      }
+      dot(buf,F(mx,my+1.5),min(20-abs(mx),ham?9:7),muzzle,5.6);
+      if(ham&&look<1)for(const s of [-1,1])stroke(buf,cream,1.8,F(mx+s,fy+4),F(mx+s,fy+7));
     }
     if(charm===2){
       let star=[];
@@ -529,6 +628,7 @@ function draw(key,t,yaw=-.78,coat=0,bones=false,sign=1,transition=null,motion=nu
        if(vis>.33&&look<1.43)stroke(buf,ear,1.55,F(ex+s*3.3,ey+6),F(ex+s*5.3,ey+5.5));
     }
     if(look<1.73){
+       if(bunny&&look<1.1)stroke(buf,cream,2.7,F(fx*1.32,fy+4),F(fx*1.32,fy+6));
        let nx=fx*1.32,ny=fy+2.4;
        if(m.yawn>.05){
          let z=m.yawn;
@@ -537,8 +637,9 @@ function draw(key,t,yaw=-.78,coat=0,bones=false,sign=1,transition=null,motion=nu
        }else if(m.groom>.45){
          stroke(buf,rose,2.9,F(nx,ny+.5),F(nx-2,ny+4+1.6*cos(a*3)));
        }else if(yell>.05){dot(buf,F(nx,ny+2+yell*2.5),3.45*yell,0x701e34,5.3*yell);dot(buf,F(nx,ny+2+yell*5),2.55*yell,rose,2.2*yell)}
-       else if(look<1.27)for(let s of [-1,1])add(buf,coat===2?dark:muzzle,1.04,[0,...F(nx,ny+.35),2,...F(nx,ny+2),...F(nx+s*1.45,ny+3.4),...F(nx+s*2.86,ny+1.7)]);
-       add(buf,coat===2?stripe:ear,1.48,line(F(nx-1.1,ny-.6),F(nx+1.1,ny-.6),F(nx,ny+.5),F(nx-1.1,ny-.6)));
+       else if(look<1.27)for(let s of [-1,1])add(buf,coat===2||coat>=8?dark:muzzle,1.04,[0,...F(nx,ny+.35),2,...F(nx,ny+2),...F(nx+s*1.45,ny+3.4),...F(nx+s*2.86,ny+1.7)]);
+       if(dog||fox||panda)dot(buf,F(nx,ny-.65),dog?3:2.6,ink,1.96);
+       else add(buf,coat===2?stripe:ear,1.48,line(F(nx-1.1,ny-.6),F(nx+1.1,ny-.6),F(nx,ny+.5),F(nx-1.1,ny-.6)));
     }
  });
  parts.sort((a,b)=>a.z-b.z);
@@ -695,6 +796,12 @@ class Player{
    }
    let key=this.key, elapsed=now-this.start, t=(elapsed/byKey[key].d)%1;
    if((buttons||this.drag)&&!this.forced&&['left','right','both','stretch'].includes(key))t=min(.41,elapsed/byKey[key].d);
+   if((key==='walk'||key==='run')&&!this.forced){
+      if(before!==key && before!=='run' && before!=='walk')this.stride=0;
+      const tempo=key==='run'?clamp(this.speed/950,.87,1.32):clamp(this.speed/360,.65,1.28);
+      this.stride=((this.stride||0)+dt*tempo/byKey[key].d)%1;
+      t=this.stride;
+   }
    if(key==='wake'&&!this.forced)t=clamp(elapsed/1.35);
    if(key==='lie')t=clamp(elapsed/byKey.lie.d);
    if(this.drag&&key==='stretch')t=min(.42,.22+elapsed/2);
@@ -704,14 +811,14 @@ class Player{
       const duration=key==='sit'?.46:isTrick(key)?.35:['idle','walk','run','wake','stretch'].includes(key)?.19:0;
       if(this.prev&&duration&&!this.forced){
         const p=this.prev;
-        this.blend={from:pose(p.key,p.t,p.yaw,p.sign),start:now,duration};
+        this.blend={prev:p,from:pose(p.key,p.t,p.yaw,p.sign),start:now,duration};
       }
    }
    let transition=null;
    if(this.blend){
      const v=(now-this.blend.start)/this.blend.duration;
      if(v>=1)this.blend=null;
-     else transition={from:this.blend.from,amount:sm(0,1,v)};
+     else transition={prev:this.blend.prev,from:this.blend.from,amount:sm(0,1,v)};
    }
    this.prev={key,t,yaw:this.yaw,sign:this.sign};
    const stopT=now-this.stopTime,kickT=now-this.earTime;
@@ -865,13 +972,13 @@ window.appState=o=>{Object.assign(opts,o);updatePrefs()};
 for(let id of ['size','nap','pattern','accessory','voiceID','sensitivity','distance'])$(id).onchange=e=>commit({[id]:+e.target.value});
 for(let id of ['paused','arrow','purr','antics','energy','fullscreen'])$(id).onchange=e=>commit({[id]:e.target.checked});
 $('login').onchange=e=>{if(native)native.postMessage({login:e.target.checked})};
-$('surprise').onclick=()=>{const pick=n=>Math.floor(Math.random()*n);commit({coat:pick(8),pattern:0,accessory:pick(4),band:pick(6),iris:pick(6)})};
+$('surprise').onclick=()=>{const pick=n=>Math.floor(Math.random()*n);commit({coat:pick(coats.length),pattern:0,accessory:pick(4),band:pick(6),iris:pick(6)})};
 $('listen').onclick=()=>{if(!opts.sound)commit({sound:true});meow()};
 for(let id of ['distance','sensitivity'])$(id).oninput=e=>{opts[id]=+e.target.value;updatePrefs()};
 $('restore').onclick=()=>{commit(defaults);notice('已恢复默认设置')};
 if(!native)document.querySelectorAll('.desktop').forEach(e=>e.hidden=true);
-$('tips').innerHTML=(native?'关闭窗口后，小猫仍在桌面跟随。点击菜单栏猫头可退出，按 ⌃⌥⇧M 可暂停或继续。大小同时影响桌面和游乐场。':'在游乐场内移动、点击或滚动鼠标。按 M 模拟调音量，按 S 切换视图。网页无法读取系统音量。')+'<br><br>轻晃会呼噜，连续大幅晃动会转晕。触屏长按出右爪，三指点按出双爪，双指滑动打滚。<br><br>图鉴中按空格播放或暂停，按 ← → 逐帧查看。';
-$('tips').innerHTML+='<br><br>装扮可调整瞳色、花纹和配饰。灵敏度控制奔跑和晃动的触发难度，跟随距离改变小猫与点击位置的间隔。节能模式会降低动画帧率。';
+$('tips').innerHTML=(native?'关闭窗口后，宠物仍在桌面跟随。点击菜单栏猫头可退出，按 ⌃⌥⇧M 可暂停或继续。大小同时影响桌面和游乐场。':'在游乐场内移动、点击或滚动鼠标。按 M 模拟调音量，按 S 切换视图。网页无法读取系统音量。')+'<br><br>轻晃会呼噜，连续大幅晃动会转晕。触屏长按出右爪，三指点按出双爪，双指滑动打滚。<br><br>图鉴中按空格播放或暂停，按 ← → 逐帧查看。';
+$('tips').innerHTML+='<br><br>装扮可调整瞳色、花纹和配饰。灵敏度控制奔跑和晃动的触发难度，跟随距离改变宠物与点击位置的间隔。节能模式会降低动画帧率。';
 function page(n){
   ['closet','general','tips'].forEach((id,i)=>{$(id).hidden=n!==i;mark($('pages').children[i],i===n)});
   $('prefs').scrollTop=0;wardrobe();

@@ -43,6 +43,7 @@ inline bool openPlayground() {
     CloseHandle(file);
     return ok && INT_PTR(ShellExecuteW(nullptr,L"open",path.c_str(),nullptr,nullptr,SW_SHOWNORMAL))>32;
 }
+constexpr int choiceStride=16;
 enum Command : int {Pause=1,Quit,Playground,Login,Reset,Dot,About,Sound,Purr,Antics,Energy,Fullscreen,Demo=50,Choice=100};
 struct Option {
     const wchar_t *name,*title;
@@ -51,7 +52,7 @@ struct Option {
 };
 struct Settings {
     std::vector<Option> options={
-        {L"Coat",L"毛色",0,{L"黑芝麻",L"焦糖橘",L"奶油白",L"蓝莓灰",L"海盐布偶",L"焦糖三花",L"奶牛牛",L"银虎斑美短"}},
+        {L"Coat",L"宠物与毛色",0,{L"黑芝麻",L"焦糖橘",L"奶油白",L"蓝莓灰",L"海盐布偶",L"焦糖三花",L"奶牛牛",L"银虎斑美短",L"柴犬",L"柯基",L"垂耳兔",L"仓鼠",L"小狐狸",L"小熊猫"}},
         {L"Size",L"大小",2,{L"44",L"56",L"68",L"88",L"114",L"142"}},
         {L"Nap",L"多久后睡觉",2,{L"8 秒",L"15 秒",L"25 秒",L"1 分钟",L"3 分钟"}},
         {L"Eyes",L"瞳色",0,{L"默认",L"琥珀",L"薄荷",L"湖蓝",L"紫藤",L"栗色"}},
@@ -107,7 +108,7 @@ struct Settings {
         for(int i=0;i<10;i++) {
             const auto& o=options[i];
             HMENU m=group(o.title);
-            for(int j=0;j<int(o.labels.size());j++)add(m,Choice+10*i+j,o.labels[j],get(i)==j);
+            for(int j=0;j<int(o.labels.size());j++)add(m,Choice+choiceStride*i+j,o.labels[j],get(i)==j);
         }
         HMENU motions=group(L"播放动作");
         const wchar_t* labels[]={L"待机",L"散步",L"奔跑",L"坐下",L"加载",L"趴下",L"睡觉",L"醒来",L"左爪",L"右爪",L"双爪",

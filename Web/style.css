@@ -116,7 +116,7 @@ select{appearance:none;padding-right:28px;background:white url("data:image/svg+x
 #portraits{display:grid;grid-template-columns:repeat(4,1fr);gap:5px;margin-bottom:10px}
 #portraits button{flex-direction:column;gap:0;padding-bottom:6px;font-size:12px;background:#f6f4ee;border:1.5px solid transparent;border-radius:12px}
 #portraits button[aria-pressed=true]{background:#ffedc8;border-color:#efb332}
-#portraits canvas{width:100%;max-width:68px;aspect-ratio:1}
+#portraits canvas{width:100%;max-width:61px;aspect-ratio:1}
 .swatches{display:flex;gap:8px}.swatches button{width:21px;height:21px;border-radius:50%;box-shadow:inset 0 0 0 1px #35220713}
 .swatches button[aria-pressed=true]{outline:1.75px solid #35302c;outline-offset:2px}
 #more.custom,#more[aria-pressed=true]{background:#ffdf97}

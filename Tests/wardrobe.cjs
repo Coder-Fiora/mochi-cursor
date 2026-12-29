@@ -15,7 +15,13 @@ await p.reload();assert.deepEqual(await p.evaluate(()=>[opts.coat,opts.energy,op
 await p.click('#goSheet');await p.click('#clips button:nth-child(19)');await p.click('#frames button:nth-child(16)')
 await p.screenshot({path:'.build/v2/atlas.png'})
 await p.click('#goPlay');await p.setViewportSize({width:375,height:780});await p.click('#more')
+assert.equal(await p.locator('#portraits button').count(),14)
+for(let i=8;i<14;i++){
+ await p.locator('#portraits button').nth(i).click()
+ assert.equal(await p.evaluate(()=>opts.coat),i)
+}
 await p.screenshot({path:'.build/v2/phone.png'})
+await p.reload();assert.equal(await p.evaluate(()=>opts.coat),13)
 await p.click('#settings');await p.screenshot({path:'.build/v2/settings.png'})
 assert.deepEqual(errors,[])
 console.log('PASS new wardrobe + settings, persistence, alternate meow, clips and mobile')

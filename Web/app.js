@@ -88,13 +88,13 @@ window.appState=o=>{Object.assign(opts,o);updatePrefs()};
 for(let id of ['size','nap','pattern','accessory','voiceID','sensitivity','distance'])$(id).onchange=e=>commit({[id]:+e.target.value});
 for(let id of ['paused','arrow','purr','antics','energy','fullscreen'])$(id).onchange=e=>commit({[id]:e.target.checked});
 $('login').onchange=e=>{if(native)native.postMessage({login:e.target.checked})};
-$('surprise').onclick=()=>{const pick=n=>Math.floor(Math.random()*n);commit({coat:pick(8),pattern:0,accessory:pick(4),band:pick(6),iris:pick(6)})};
+$('surprise').onclick=()=>{const pick=n=>Math.floor(Math.random()*n);commit({coat:pick(coats.length),pattern:0,accessory:pick(4),band:pick(6),iris:pick(6)})};
 $('listen').onclick=()=>{if(!opts.sound)commit({sound:true});meow()};
 for(let id of ['distance','sensitivity'])$(id).oninput=e=>{opts[id]=+e.target.value;updatePrefs()};
 $('restore').onclick=()=>{commit(defaults);notice('已恢复默认设置')};
 if(!native)document.querySelectorAll('.desktop').forEach(e=>e.hidden=true);
-$('tips').innerHTML=(native?'关闭窗口后，小猫仍在桌面跟随。点击菜单栏猫头可退出，按 ⌃⌥⇧M 可暂停或继续。大小同时影响桌面和游乐场。':'在游乐场内移动、点击或滚动鼠标。按 M 模拟调音量，按 S 切换视图。网页无法读取系统音量。')+'<br><br>轻晃会呼噜，连续大幅晃动会转晕。触屏长按出右爪，三指点按出双爪，双指滑动打滚。<br><br>图鉴中按空格播放或暂停，按 ← → 逐帧查看。';
-$('tips').innerHTML+='<br><br>装扮可调整瞳色、花纹和配饰。灵敏度控制奔跑和晃动的触发难度，跟随距离改变小猫与点击位置的间隔。节能模式会降低动画帧率。';
+$('tips').innerHTML=(native?'关闭窗口后，宠物仍在桌面跟随。点击菜单栏猫头可退出，按 ⌃⌥⇧M 可暂停或继续。大小同时影响桌面和游乐场。':'在游乐场内移动、点击或滚动鼠标。按 M 模拟调音量，按 S 切换视图。网页无法读取系统音量。')+'<br><br>轻晃会呼噜，连续大幅晃动会转晕。触屏长按出右爪，三指点按出双爪，双指滑动打滚。<br><br>图鉴中按空格播放或暂停，按 ← → 逐帧查看。';
+$('tips').innerHTML+='<br><br>装扮可调整瞳色、花纹和配饰。灵敏度控制奔跑和晃动的触发难度，跟随距离改变宠物与点击位置的间隔。节能模式会降低动画帧率。';
 function page(n){
   ['closet','general','tips'].forEach((id,i)=>{$(id).hidden=n!==i;mark($('pages').children[i],i===n)});
   $('prefs').scrollTop=0;wardrobe();

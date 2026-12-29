@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(MochiCursor VERSION 1.2.1 LANGUAGES C CXX RC)
+project(MochiCursor VERSION 1.3.0 LANGUAGES C CXX RC)
 if(NOT MSVC OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
   message(FATAL_ERROR "Use Visual Studio 2022 or later with the x64 toolchain")
 endif()

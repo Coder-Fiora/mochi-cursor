@@ -10,7 +10,7 @@ let settings:[String:Any]=["coat":0,"size":68,"sound":true,"arrow":false,"nap":2
 defaults.register(defaults:settings)
 let sizes=[44,56,68,88,114,142]
 let rests=[8,15,25,60,180]
-let colors=["黑芝麻","焦糖橘","奶油白","蓝莓灰","海盐布偶","焦糖三花","奶牛牛","银虎斑美短"]
+let colors=["黑芝麻","焦糖橘","奶油白","蓝莓灰","海盐布偶","焦糖三花","奶牛牛","银虎斑美短","柴犬","柯基","垂耳兔","仓鼠","小狐狸","小熊猫"]
 let actions=["待机","散步","奔跑","坐下","加载","趴下","睡觉","醒来","左爪","右爪","双爪","转晕摔倒","呼噜转身","伸懒腰","喵叫","打滚","舔毛","挠耳朵","打哈欠","踩奶"]
 
 final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelegate, WKScriptMessageHandler, WKNavigationDelegate {
@@ -300,7 +300,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindo
         let hint=hotkey?.ref==nil ? "" : "     ⌃⌥⇧M"
         _=item((paused ? "继续跟随":"暂停跟随")+hint,#selector(toggle))
         menu.addItem(.separator())
-        submenu("毛色",colors,#selector(setCoat),defaults.integer(forKey:"coat"))
+        submenu("宠物与毛色",colors,#selector(setCoat),defaults.integer(forKey:"coat"))
         submenu("大小",sizes.map{"\($0) 点"},#selector(setSize),sizes.firstIndex(of:defaults.integer(forKey:"size")) ?? 2)
         submenu("多久后睡觉",rests.map{$0<60 ? "\($0) 秒":"\($0/60) 分钟"},#selector(setRest),rests.firstIndex(of:defaults.integer(forKey:"nap")) ?? 2)
         submenu("播放动作",actions,#selector(play),-1)
@@ -442,7 +442,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindo
         ctx.translateBy(x:0,y:1280);ctx.scaleBy(x:1,y:-1)
         for n in 0..<20 {
             let now=10.0*Double(n)
-            var args:[Any]=[now,100,100,0,0,0,false,25,136,0,600,600,600,600,n,false]
+            var args:[Any]=[now,100,100,0,0,0,false,25,136,n%colors.count,600,600,600,600,n,false]
             _=painter.frame(args)!
             args[0]=now+0.16;args[14] = -1
             let frame=painter.frame(args)!
