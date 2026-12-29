@@ -38,8 +38,27 @@ const petSounds=[
  ['PANDA_WAV','PANDA_REPLY_WAV']
 ];
 let currentSound=null,voiceCoat=-1;
+const validSizes=[44,56,68,88,114,142],validNaps=[8,15,25,60,180];
+function sanitizePrefs(raw,base=defaults){
+ const out={...base};
+ if(!raw||typeof raw!=='object'||Array.isArray(raw))return out;
+ const intIn=(k,lo,hi)=>{const v=raw[k];if(typeof v==='number'&&Number.isInteger(v)&&v>=lo&&v<=hi)out[k]=v;};
+ const numRange=(k,lo,hi)=>{const v=raw[k];if(typeof v==='number'&&Number.isFinite(v)&&v>=lo&&v<=hi)out[k]=Math.round(v);};
+ const oneOf=(k,list)=>{const v=raw[k];if(typeof v==='number'&&Number.isFinite(v)&&list.includes(v))out[k]=v;};
+ oneOf('size',validSizes);oneOf('nap',validNaps);
+ intIn('coat',0,coats.length-1);intIn('iris',0,5);intIn('pattern',0,5);
+ intIn('band',0,5);intIn('accessory',0,4);intIn('voiceID',0,3);
+ numRange('sensitivity',50,160);numRange('distance',50,160);
+ for(const k of ['sound','arrow','paused','purr','antics','fullscreen','energy','login']){
+   if(typeof raw[k]==='boolean')out[k]=raw[k];
+ }
+ return out;
+}
 let opts={...defaults},tab='play',player=new Player(),noticeTimer;
-if(!native)try{Object.assign(opts,JSON.parse(localStorage.getItem('mochi.settings.v1')))}catch{}
+if(!native)try{
+ const parsed=JSON.parse(localStorage.getItem('mochi.settings.v1'));
+ opts=sanitizePrefs(parsed,defaults);
+}catch{}
 function button(parent,text,fn,title=text){
  const b=document.createElement('button');b.title=title;b.textContent=text;b.onclick=fn;parent.append(b);return b;
 }
@@ -49,8 +68,11 @@ const heads=coats.slice(0,4).map(([name],coat)=>{
  const b=button($('coats'),'',()=>commit({coat}),name);b.setAttribute('aria-label',name);b.innerHTML=catFace(coat);return b;
 });
 function commit(o){
- if(native)native.postMessage(o);
- Object.assign(opts,o);
+ const next=sanitizePrefs(o,opts);
+ const patch={};
+ for(const k of Object.keys(o||{}))if(k in next)patch[k]=next[k];
+ if(native&&Object.keys(patch).length)native.postMessage(patch);
+ opts=next;
  if(!native)try{localStorage.setItem('mochi.settings.v1',JSON.stringify(opts))}catch{}
  updatePrefs();
 }
@@ -75,6 +97,7 @@ function wardrobe(){
 }
 let signature='',paintRevision=0;
 function updatePrefs(){
+ opts=sanitizePrefs(opts,defaults);
  Mochi.configure(opts);
  if(voiceCoat!==opts.coat){
    $('voice').pause();
@@ -102,7 +125,7 @@ function updatePrefs(){
  if(!opts.sound)$('voice').pause();
 }
 window.volumeChange=()=>{if(tab==='play'){manual=14}else playVoice()};
-window.appState=o=>{Object.assign(opts,o);updatePrefs()};
+window.appState=o=>{opts=sanitizePrefs(o,opts);updatePrefs()};
 for(let id of ['size','nap','pattern','accessory','voiceID','sensitivity','distance'])$(id).onchange=e=>commit({[id]:+e.target.value});
 for(let id of ['paused','arrow','purr','antics','energy','fullscreen'])$(id).onchange=e=>commit({[id]:e.target.checked});
 $('login').onchange=e=>{if(native)native.postMessage({login:e.target.checked})};
@@ -129,8 +152,10 @@ function playVoice(purring=false){
  if(!opts.sound||(purring&&!opts.purr))return;
  if(native){native.postMessage({voice:true,rumble:purring});return}
  const pet=petSounds[opts.coat-8];
- const variant=opts.voiceID===3?Math.floor(Math.random()*3):opts.voiceID;
+ const vid=Number.isInteger(opts.voiceID)&&opts.voiceID>=0&&opts.voiceID<=3?opts.voiceID:0;
+ const variant=vid===3?Math.floor(Math.random()*3):vid;
  const sound=pet?pet[Number(purring)]:catSounds[purring?3:variant];
+ if(!sound)return;
  const voice=$('voice');
  if(sound!==currentSound){voice.src='data:audio/wav;base64,'+sound;currentSound=sound}
  voice.volume=purring?.34:.45;voice.currentTime=0;voice.play().catch(()=>{});
@@ -264,8 +289,8 @@ function stageTick(now,dt){
  if(state===-1)state=['sit','lie'].includes(s.key)?10:0;
  if(state!==active){active=state;dock.forEach(({b},i)=>mark(b,i===state))}
  // Move a cat-sized surface instead of clearing a full Retina window per frame.
- const side=Math.ceil(size*1.50),ratio=Math.min(opts.energy?1.25:1.75,devicePixelRatio||1);
- const edge=Math.ceil(side*ratio);
+ const side=Math.max(1,Math.ceil(size*1.50)),ratio=Math.min(opts.energy?1.25:1.75,devicePixelRatio||1);
+ const edge=Math.max(1,Math.ceil(side*ratio));
  if(scene.width!==edge){scene.width=scene.height=edge;scene.style.width=scene.style.height=side+'px'}
  scene.style.transform='translate3d('+(cat.x-side/2)+'px,'+(cat.y-side/2)+'px,0)';
  const c=scene.getContext('2d');c.resetTransform();c.clearRect(0,0,edge,edge);
