@@ -48,21 +48,70 @@ final class Painter {
     }
     func trim() { JSGarbageCollect(js.jsGlobalContextRef) }
     func snapshot()->String? { js.objectForKeyedSubscript("restState").call(withArguments:[])?.toString() }
-    func restore(_ state:String){ js.objectForKeyedSubscript("restoreRest").call(withArguments:[state]) }
-    func reset() { js.objectForKeyedSubscript("resetPlayer").call(withArguments: []) }
+    func restore(_ state:String){ error = false; js.objectForKeyedSubscript("restoreRest").call(withArguments:[state]) }
+    func reset() { error = false; js.objectForKeyedSubscript("resetPlayer").call(withArguments: []) }
     func frame(_ args:[Any]) -> Frame? {
         return decode(frameFunction.call(withArguments:args))
     }
     func rest(_ t:Double,coat:Int)->Frame?{
         return decode(js.objectForKeyedSubscript("restFrame").call(withArguments:[t,coat]))
     }
+    static func validateStream(_ data: [Double], _ start: Int, _ end: Int) -> Bool {
+        var i = start
+        while i < end {
+            guard end - i >= 4 else { return false }
+            let lenVal = data[i + 3]
+            guard lenVal >= 1 && lenVal.rounded(.towardZero) == lenVal else { return false }
+            let length = Int(lenVal)
+            guard length <= end - (i + 4) else { return false }
+            let stop = i + 4 + length
+            i += 4
+            while i < stop {
+                let opVal = data[i]
+                guard opVal.rounded(.towardZero) == opVal else { return false }
+                let op = Int(opVal)
+                i += 1
+                switch op {
+                case 3: break
+                case 0, 1:
+                    guard stop - i >= 2 else { return false }
+                    i += 2
+                case 2:
+                    guard stop - i >= 6 else { return false }
+                    i += 6
+                case 4:
+                    guard stop - i >= 4 else { return false }
+                    i += 4
+                default:
+                    return false
+                }
+            }
+            guard i == stop else { return false }
+        }
+        return i == end
+    }
+    static func validate(_ data: [Double]) -> Bool {
+        guard data.count > 6, data.count < 50000 else { return false }
+        for v in data where !v.isFinite { return false }
+        let bodyVal = data[5]
+        guard bodyVal >= 0, bodyVal.rounded(.towardZero) == bodyVal else { return false }
+        let bodyLen = Int(bodyVal)
+        guard bodyLen <= data.count - 6 else { return false }
+        let end = 6 + bodyLen
+        return validateStream(data, 6, end) && validateStream(data, end, data.count)
+    }
     private func decode(_ input:JSValue?)->Frame?{
-        guard !error,let value=input,!value.isUndefined else{return nil}
+        guard !error, let value = input, !value.isUndefined, !value.isNull else { return nil }
         return withExtendedLifetime(value) {
-            let count = JSObjectGetTypedArrayLength(js.jsGlobalContextRef, value.jsValueRef, nil)
-            guard count > 6, count < 50000,
-                  let ptr = JSObjectGetTypedArrayBytesPtr(js.jsGlobalContextRef, value.jsValueRef, nil) else { return nil }
+            var ex: JSValueRef? = nil
+            let kind = JSValueGetTypedArrayType(js.jsGlobalContextRef, value.jsValueRef, &ex)
+            guard ex == nil, kind == kJSTypedArrayTypeFloat64Array else { return nil }
+            let count = JSObjectGetTypedArrayLength(js.jsGlobalContextRef, value.jsValueRef, &ex)
+            guard ex == nil, count > 6, count < 50000,
+                  let ptr = JSObjectGetTypedArrayBytesPtr(js.jsGlobalContextRef, value.jsValueRef, &ex),
+                  ex == nil else { return nil }
             let data = Array(UnsafeBufferPointer(start: ptr.assumingMemoryBound(to: Double.self), count: count))
+            guard Painter.validate(data) else { return nil }
             return Frame(data: data)
         }
     }
@@ -70,24 +119,29 @@ final class Painter {
         var i = start
         ctx.setLineCap(.round)
         ctx.setLineJoin(.round)
-        while i < end {
-            let rgb = Int(data[i]), alpha = data[i+1], width = data[i+2], stop = i+4+Int(data[i+3])
+        while i + 4 <= end {
+            let rgb = Int(data[i]), alpha = data[i+1], width = data[i+2], segLen = Int(data[i+3])
+            let stop = i + 4 + segLen
+            guard segLen >= 1, stop <= end else { return }
             i += 4
-            let red = CGFloat(rgb >> 16)/255, green = CGFloat((rgb >> 8) & 255)/255, blue = CGFloat(rgb & 255)/255
+            let red = CGFloat((rgb >> 16) & 255)/255, green = CGFloat((rgb >> 8) & 255)/255, blue = CGFloat(rgb & 255)/255
             ctx.beginPath()
             while i < stop {
                 let op = Int(data[i])
                 i += 1
                 if op == 3 { ctx.closePath(); continue }
+                guard i + 2 <= stop else { return }
                 let p = CGPoint(x:data[i],y:data[i+1])
                 i += 2
                 switch op {
                 case 0: ctx.move(to:p)
                 case 1: ctx.addLine(to:p)
                 case 2:
+                    guard i + 4 <= stop else { return }
                     ctx.addCurve(to: CGPoint(x:data[i+2],y:data[i+3]), control1:p, control2:CGPoint(x:data[i],y:data[i+1]))
                     i += 4
                 case 4:
+                    guard i + 2 <= stop else { return }
                     let rx = data[i], ry = data[i+1]
                     ctx.addEllipse(in:CGRect(x:p.x-rx,y:p.y-ry,width:rx*2,height:ry*2))
                     i += 2

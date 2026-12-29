@@ -4,27 +4,64 @@ import AudioToolbox
 import Carbon.HIToolbox
 
 // Only the overlay process is opted into background cursor control.
-// Every successful hide is paired with one show. Missing support leaves the arrow intact.
+// Every successful hide is paired with one show. Missing support or failure leaves the arrow intact.
 final class CursorControl {
-    private(set) var hidden = false
+    private let hideDisplay: () -> CGError
+    private let showDisplay: () -> CGError
+    private(set) var hideDepth = 0
     private(set) var supported = false
+    private(set) var degraded = false
+    var hidden: Bool { hideDepth > 0 }
+
     init() {
+        self.hideDisplay = { CGDisplayHideCursor(CGMainDisplayID()) }
+        self.showDisplay = { CGDisplayShowCursor(CGMainDisplayID()) }
         typealias Get = @convention(c) () -> Int32
         typealias SetProp = @convention(c) (Int32, Int32, CFString, CFTypeRef) -> Int32
-        let handle = dlopen(nil,RTLD_LAZY)
+        let handle = dlopen(nil, RTLD_LAZY)
         if let a = dlsym(handle, "CGSMainConnectionID") ?? dlsym(handle, "_CGSDefaultConnection"),
            let b = dlsym(handle, "CGSSetConnectionProperty") {
-            let id = unsafeBitCast(a, to:Get.self)()
-            supported = unsafeBitCast(b,to:SetProp.self)(id,id,"SetsCursorInBackground" as CFString,kCFBooleanTrue) == 0
+            let id = unsafeBitCast(a, to: Get.self)()
+            supported = unsafeBitCast(b, to: SetProp.self)(id, id, "SetsCursorInBackground" as CFString, kCFBooleanTrue) == 0
         }
     }
-    func hide(){
-        if supported && !hidden { hidden = CGDisplayHideCursor(CGMainDisplayID()) == .success }
+
+    init(supported: Bool, hideDisplay: @escaping () -> CGError, showDisplay: @escaping () -> CGError) {
+        self.supported = supported
+        self.hideDisplay = hideDisplay
+        self.showDisplay = showDisplay
     }
-    func show(){
-        if hidden { _ = CGDisplayShowCursor(CGMainDisplayID()); hidden = false }
+
+    @discardableResult
+    func hide() -> Bool {
+        guard supported && !degraded else { return false }
+        if hideDepth > 0 { return true }
+        if hideDisplay() == .success {
+            hideDepth = 1
+            return true
+        }
+        degraded = true
+        return false
     }
-    deinit {show()}
+
+    @discardableResult
+    func show() -> Bool {
+        guard hideDepth > 0 else { return true }
+        for _ in 0..<3 {
+            if showDisplay() == .success {
+                hideDepth = max(0, hideDepth - 1)
+                if hideDepth == 0 { return true }
+            }
+        }
+        degraded = true
+        return false
+    }
+
+    func resetDegraded() {
+        if hideDepth == 0 { degraded = false }
+    }
+
+    deinit { _ = show() }
 }
 
 struct VolumeSample: Equatable {
