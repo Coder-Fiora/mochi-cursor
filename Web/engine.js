@@ -529,7 +529,8 @@ class Player{
       const d=byKey[before].d;
       this.start=Math.max(this.start,now-.41*d);this.end=this.start+d;
    }
-   if(down||released){this.travel=0;this.drag=false;}
+   const wasDrag=this.drag;
+   if(down||released||!(buttons&1)){this.travel=0;this.drag=false;}
    if(moving){
       this.moved=now;
       if((buttons&1)&&!down)this.travel=(this.travel||0)+len;
@@ -572,7 +573,7 @@ class Player{
       else if(this.end-now<.15)this.end=this.start+.64*(++this.cycles);
       this.forced=false;
       if(wantVolume){this.volumeAt=now;playSound=true;}
-   }else if(partialRelease&&!this.drag&&['left','right','both'].includes(before)){
+   }else if(partialRelease&&!this.drag&&(wasDrag||['left','right','both'].includes(before))){
       this.play(buttons&4||(buttons&3)===3?'both':buttons&1?'left':'right',now);
       this.forced=false;
       if(wantVolume){this.volumeAt=now;playSound=true;}
@@ -694,14 +695,18 @@ function nativeFrame(now,x,y,buttons,down,scroll,volume,nap,size,coat,left,top,r
  let q=1-Math.exp(-step*(11+.06*style.sensitivity));
  live.offX=mix(live.offX??tx,tx,q);live.offY=mix(live.offY??ty,ty,q);
  let data=draw(s.key,s.t,s.yaw,coat,false,s.sign,s.transition,s.motion);
- const [bMinX,bMaxX,bMinY,bMaxY]=solidBounds(data);
- const sc=size/96;
- const padL=max(size*.50,-bMinX*sc+1.5),padR=max(size*.50,bMaxX*sc+1.5);
- const padT=max(size*.50,-bMinY*sc+1.5),padB=max(size*.47,bMaxY*sc+1.5);
- const minOx=-left+padL,maxOx=right-padR;
- const minOy=-top+padT,maxOy=bottom-padB;
- const ox=minOx<=maxOx?clamp(live.offX,minOx,maxOx):(minOx+maxOx)*.5;
- const oy=minOy<=maxOy?clamp(live.offY,minOy,maxOy):(minOy+maxOy)*.5;
+ const edgeMargin=size*(.75+.65*max(1,style.distance/100));
+ let ox=live.offX,oy=live.offY;
+ if(left<edgeMargin||right<edgeMargin||top<edgeMargin||bottom<edgeMargin){
+   const [bMinX,bMaxX,bMinY,bMaxY]=solidBounds(data);
+   const sc=size/96;
+   const padL=max(size*.50,-bMinX*sc+1.5),padR=max(size*.50,bMaxX*sc+1.5);
+   const padT=max(size*.50,-bMinY*sc+1.5),padB=max(size*.47,bMaxY*sc+1.5);
+   const minOx=-left+padL,maxOx=right-padR;
+   const minOy=-top+padT,maxOy=bottom-padB;
+   ox=minOx<=maxOx?clamp(live.offX,minOx,maxOx):(minOx+maxOx)*.5;
+   oy=minOy<=maxOy?clamp(live.offY,minOy,maxOy):(minOy+maxOy)*.5;
+ }
  let toy=s.drag?yarn(live.travel/36):[];
  let slow=(!s.motion&&!s.transition&&!s.moving&&!buttons&&['idle','sit','sleep'].includes(s.key));
  const packed=new Float64Array(6+data.length+toy.length);

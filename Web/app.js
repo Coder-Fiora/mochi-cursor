@@ -124,7 +124,7 @@ function updatePrefs(){
  }
  if(!opts.sound)$('voice').pause();
 }
-window.volumeChange=()=>{if(tab==='play'){manual=14}else playVoice()};
+window.volumeChange=()=>{if(tab==='play'){volumePending=true;requestTick()}else playVoice()};
 window.appState=o=>{opts=sanitizePrefs(o,opts);updatePrefs()};
 for(let id of ['size','nap','pattern','accessory','voiceID','sensitivity','distance'])$(id).onchange=e=>commit({[id]:+e.target.value});
 for(let id of ['paused','arrow','purr','antics','energy','fullscreen'])$(id).onchange=e=>commit({[id]:e.target.checked});
@@ -188,7 +188,7 @@ const dock=triggers.map(([label,key,t,tip],i)=>{
 });
 function drawDock(){dock.forEach(({cv,key,t},i)=>drawSprite(cv,key,t,i===3?0:-.78,119,false,opts.coat,1,i===4))}
 const stage=$('stage'),scene=$('scene');
-let pointer={active:false,x:0,y:0,buttons:0,down:0,wheel:0},cat={x:0,y:0},last=clock(),manual=-1,showToy=false,sticky=false,grab=false,dragX=0,dragY=0,angle=0;
+let pointer={active:false,x:0,y:0,buttons:0,down:0,wheel:0},cat={x:0,y:0},last=clock(),manual=-1,volumePending=false,showToy=false,sticky=false,grab=false,dragX=0,dragY=0,angle=0;
 let demoAt=0,demoLength=0,active=-1,touches=new Map(),pressTimer;
 function dims(canvas){
  const {width:w,height:h}=canvas.getBoundingClientRect(),dpr=Math.min(2,devicePixelRatio||1);
@@ -200,7 +200,7 @@ function dims(canvas){
 function resetStage(){
  $('dragLabel').hidden=false;
  const w=stage.clientWidth,h=stage.clientHeight;
- cat={x:w*.5,y:h*.5};pointer={active:false,x:w*.5,y:h*.5,buttons:0,down:0,wheel:0};player=new Player();manual=-1;
+ cat={x:w*.5,y:h*.5};pointer={active:false,x:w*.5,y:h*.5,buttons:0,down:0,wheel:0};player=new Player();manual=-1;volumePending=false;
  sticky=false;grab=false;showToy=false;demoLength=0;
  placeToy(w*.77,h*.68);
 }
@@ -271,8 +271,11 @@ stage.addEventListener('wheel',e=>{e.preventDefault();move(e);pointer.wheel=Math
 window.addEventListener('blur',()=>{pointer.active=false;pointer.buttons=0;touches.clear();clearTimeout(pressTimer);grab=false});
 function stageTick(now,dt){
  const w=stage.clientWidth,h=stage.clientHeight;
+ if(w<=0||h<=0)return;
+ const safeClamp=(v,lo,hi)=>lo<=hi?clamp(v,lo,hi):(lo+hi)*.5;
  const size=Math.min(h*.62,w*(w<640?.54:.41),325)*clamp(Math.sqrt(opts.size/68),.75,1.28);
- const s=player.update(now,pointer.x,pointer.y,pointer.buttons,pointer.down,pointer.wheel,false,opts.nap,manual);
+ const vol=volumePending;volumePending=false;
+ const s=player.update(now,pointer.x,pointer.y,pointer.buttons,pointer.down,pointer.wheel,vol,opts.nap,manual);
  if(s.sound&&!manualSound)playVoice();
  if(s.key==='purr'&&active!==8)playVoice(true);
  pointer.down=pointer.wheel=0;manual=-1;manualSound=false;
@@ -280,9 +283,9 @@ function stageTick(now,dt){
  if($('toy').hidden&&(!isDemo||!showToy))$('toy').hidden=false;
  let destX=w*.5,destY=h*.49;
  if(pointer.active&&!isDemo){
-    destX=clamp(pointer.x-Math.sin(s.yaw)*size*.4*opts.distance/100,size*.465,w-size*.465);
-    destY=clamp(pointer.y-Math.cos(s.yaw)*size*.32*opts.distance/100+size*.08,size*.51,h-size*.455);
- }else if(!isDemo){destX=clamp(cat.x,size*.49,w-size*.49);destY=clamp(cat.y,size*.51,h-size*.46)}
+    destX=safeClamp(pointer.x-Math.sin(s.yaw)*size*.4*opts.distance/100,size*.50,w-size*.50);
+    destY=safeClamp(pointer.y-Math.cos(s.yaw)*size*.32*opts.distance/100+size*.08,size*.52,h-size*.48);
+ }else if(!isDemo){destX=safeClamp(cat.x,size*.50,w-size*.50);destY=safeClamp(cat.y,size*.52,h-size*.48)}
  let q=1-Math.exp(-dt*(s.key==='run'?10:8));
  cat.x+=(destX-cat.x)*q;cat.y+=(destY-cat.y)*q;
  let state=dock.findIndex(d=>d.key===s.key);
@@ -351,11 +354,16 @@ $('timeline').oninput=e=>seek(+e.target.value);
 $('bones').onclick=()=>{bones=!bones;buildStrip()};
 const model=$('model');
 let renderedModel;
+if(typeof ResizeObserver!=='undefined'){
+ new ResizeObserver(()=>{paintRevision++;if(tab==='sheet')requestTick()}).observe(model);
+}
 function modelTick(dt){
  if(playing){
    elapsed=(elapsed+dt*speed)%clip.d;frame=Math.min(clip.n-1,Math.floor(elapsed*clip.n/clip.d+1e-7));updateFrame();
  }
- const key=frame+'-'+yaw+'-'+paintRevision;
+ const rect=model.getBoundingClientRect();
+ if(rect.width<=0||rect.height<=0)return;
+ const key=frame+'-'+yaw+'-'+paintRevision+'-'+Math.round(rect.width)+'x'+Math.round(rect.height);
  if(key===renderedModel)return;
  renderedModel=key;
  let {c,w,h}=dims(model),size=Math.min(w*.78,h*.77,450),cx=w/2,cy=h*.49;

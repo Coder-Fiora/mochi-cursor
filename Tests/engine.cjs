@@ -138,5 +138,19 @@ for(const coat of [13,12,0]){
  assert.equal(sample(p3,1,100,1,1).key,'left')
  assert.equal(sample(p3,1.1,100,3,2).key,'both')
  assert.equal(sample(p3,1.2,100,1,0).key,'left')
+ // R2-P2-03 regression: 3->2 release during drag ends drag immediately and switches to right paw (no sticky yarn ball)
+ const p4=new Player(); sample(p4,0)
+ assert.equal(sample(p4,1,100,3,3).key,'both')
+ const d1=sample(p4,1.05,120,3,0)
+ assert.equal(d1.key,'stretch'); assert.ok(d1.drag)
+ const d2=sample(p4,1.08,125,2,0)
+ assert.equal(d2.key,'right'); assert.ok(!d2.drag)
+ // R2-P2-01 regression: left, top, bottom edge clamping keeps solid strokes inside bounds
+ resetPlayer()
+ for(const [x,y] of [[1,450],[720,1],[720,899]]){
+  const a=nativeFrame(50+x*0.001+y*0.001,x,y,0,0,0,false,25,142,13,x,y,1440-x,900-y,-1,false,[0,0,0,0,100,160,1])
+  assert.ok(a.every(Number.isFinite))
+  assert.ok(x+a[0]>=60 && x+a[0]<=1380 && y+a[1]>=60 && y+a[1]<=840)
+ }
 }
-console.log('PASS P2-01 edge clamping and P2-04 same-frame input & chord release')
+console.log('PASS P2-01/R2-P2-01 4-edge clamping, P2-04 same-frame input, and R2-P2-03 drag chord release')
