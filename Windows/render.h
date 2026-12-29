@@ -102,7 +102,12 @@ public:
     bool init() {
         auto script=resource(101);
         js.reset(script.empty()?nullptr:mochi_start(script.c_str(),script.size()));
+        count=0;
         return js!=nullptr;
+    }
+    void reset() {
+        if(js) mochi_reset(js.get());
+        count=0;
     }
     bool sample(const Input& a) {
         const double args[23]={a.t,a.x,a.y,double(a.buttons),double(a.down),double(a.wheel),

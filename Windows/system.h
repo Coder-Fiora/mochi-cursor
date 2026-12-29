@@ -1,5 +1,6 @@
 #pragma once
 #include "settings.h"
+#include <atomic>
 #include <mmdeviceapi.h>
 #include <endpointvolume.h>
 #include <mmsystem.h>
@@ -7,48 +8,123 @@
 #include <dwmapi.h>
 
 namespace mochi {
-// Read the default output only. No microphone, mixer writes or media key interception.
+// Read the default output only on a dedicated MTA worker thread so COM/MMDevice
+// calls never block the UI thread. No microphone, mixer writes or media key interception.
 class Speaker {
-    IMMDeviceEnumerator *devices=nullptr;
-    IAudioEndpointVolume *endpoint=nullptr;
-    std::wstring current;
-    float scalar=0;
-    BOOL mute=FALSE;
-    bool valid=false;
-    ULONGLONG nextDevice=0,nextLevel=0;
-    void clear() {
-        if(endpoint)endpoint->Release();
-        endpoint=nullptr;current.clear();valid=false;
-    }
-    void bind() {
-        if(!devices && FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator),nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&devices))))return;
-        IMMDevice *d=nullptr;
-        if(FAILED(devices->GetDefaultAudioEndpoint(eRender,eMultimedia,&d))) {clear();return;}
-        LPWSTR id=nullptr;
-        if(SUCCEEDED(d->GetId(&id))) {
-            if(current!=id||!endpoint) {
-                clear();
-                if(SUCCEEDED(d->Activate(__uuidof(IAudioEndpointVolume),CLSCTX_INPROC_SERVER,nullptr,(void**)&endpoint)))current=id;
-            }
-            CoTaskMemFree(id);
+    HANDLE worker=nullptr;
+    HANDLE stopEvent=nullptr;
+    std::atomic<bool> changedFlag{false};
+    std::atomic<uint64_t> generation{1};
+
+    struct WorkerState {
+        IMMDeviceEnumerator *devices=nullptr;
+        IAudioEndpointVolume *endpoint=nullptr;
+        std::wstring current;
+        float scalar=0;
+        BOOL mute=FALSE;
+        bool valid=false;
+        ULONGLONG nextDevice=0;
+        int offlineStreak=0;
+        void clear() {
+            if(endpoint)endpoint->Release();
+            endpoint=nullptr;current.clear();valid=false;
         }
-        d->Release();
+        void releaseAll() {
+            clear();
+            if(devices){devices->Release();devices=nullptr;}
+        }
+        void bind(ULONGLONG now) {
+            if(!devices && FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator),nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&devices)))) {
+                offlineStreak=std::min(offlineStreak+1,4);
+                nextDevice=now+(2500ULL<<std::min(offlineStreak,3));
+                return;
+            }
+            IMMDevice *d=nullptr;
+            if(FAILED(devices->GetDefaultAudioEndpoint(eRender,eMultimedia,&d))) {
+                clear();
+                offlineStreak=std::min(offlineStreak+1,4);
+                nextDevice=now+(2500ULL<<std::min(offlineStreak,3));
+                return;
+            }
+            LPWSTR id=nullptr;
+            if(SUCCEEDED(d->GetId(&id))) {
+                if(current!=id||!endpoint) {
+                    clear();
+                    if(SUCCEEDED(d->Activate(__uuidof(IAudioEndpointVolume),CLSCTX_INPROC_SERVER,nullptr,(void**)&endpoint))) {
+                        current=id;
+                        offlineStreak=0;
+                    }
+                } else {
+                    offlineStreak=0;
+                }
+                CoTaskMemFree(id);
+            } else {
+                clear();
+            }
+            d->Release();
+            nextDevice=now+(endpoint?2500ULL:(2500ULL<<std::min(offlineStreak,3)));
+        }
+    };
+
+    static DWORD WINAPI threadProc(LPVOID param) {
+        auto *self=static_cast<Speaker*>(param);
+        HRESULT com=CoInitializeEx(nullptr,COINIT_MULTITHREADED);
+        WorkerState st;
+        uint64_t seenGen=self->generation.load(std::memory_order_acquire);
+        for(;;) {
+            DWORD waitMs=st.endpoint?120:std::min<DWORD>(4000,DWORD(1000<<(std::min(st.offlineStreak,2))));
+            if(WaitForSingleObject(self->stopEvent,waitMs)==WAIT_OBJECT_0)break;
+            uint64_t gen=self->generation.load(std::memory_order_acquire);
+            if(gen!=seenGen) {
+                seenGen=gen;
+                st.valid=false;
+                st.nextDevice=0;
+                st.offlineStreak=0;
+            }
+            ULONGLONG now=GetTickCount64();
+            if(now>=st.nextDevice)st.bind(now);
+            if(!st.endpoint)continue;
+            float level=0;BOOL muted=FALSE;
+            if(FAILED(st.endpoint->GetMasterVolumeLevelScalar(&level))||FAILED(st.endpoint->GetMute(&muted))) {
+                st.clear();
+                st.nextDevice=now+1000;
+                continue;
+            }
+            bool changed=st.valid && (std::abs(level-st.scalar)>0.0001f||st.mute!=muted);
+            st.valid=true;st.mute=muted;st.scalar=level;
+            if(changed)self->changedFlag.store(true,std::memory_order_release);
+        }
+        st.releaseAll();
+        if(SUCCEEDED(com))CoUninitialize();
+        return 0;
     }
 public:
-    ~Speaker(){clear();if(devices)devices->Release();}
-    void reset(){valid=false;nextLevel=nextDevice=0;}
-    bool poll(ULONGLONG ms) {
-        if(ms<nextLevel)return false;
-        nextLevel=ms+120;
-        if(ms>=nextDevice){nextDevice=ms+2500;bind();}
-        if(!endpoint)return false;
-        float level=0;BOOL muted=FALSE;
-        if(FAILED(endpoint->GetMasterVolumeLevelScalar(&level))||FAILED(endpoint->GetMute(&muted))) {
-            clear();return false;
+    Speaker() = default;
+    ~Speaker(){stop();}
+    void start() {
+        if(worker)return;
+        stopEvent=CreateEventW(nullptr,TRUE,FALSE,nullptr);
+        if(!stopEvent)return;
+        worker=CreateThread(nullptr,0,threadProc,this,0,nullptr);
+        if(!worker){CloseHandle(stopEvent);stopEvent=nullptr;}
+    }
+    void stop() {
+        if(stopEvent)SetEvent(stopEvent);
+        if(worker) {
+            WaitForSingleObject(worker,1500);
+            CloseHandle(worker);
+            worker=nullptr;
         }
-        bool changed=valid && (std::abs(level-scalar)>0.0001f||mute!=muted);
-        valid=true;mute=muted;scalar=level;
-        return changed;
+        if(stopEvent){CloseHandle(stopEvent);stopEvent=nullptr;}
+        changedFlag.store(false,std::memory_order_release);
+    }
+    void reset() {
+        changedFlag.store(false,std::memory_order_release);
+        generation.fetch_add(1,std::memory_order_acq_rel);
+    }
+    bool poll(ULONGLONG) {
+        if(!worker)start();
+        return changedFlag.exchange(false,std::memory_order_acq_rel);
     }
 };
 
@@ -111,7 +187,11 @@ inline int guardDot() {
     HCURSOR original=normal?CopyIcon(normal):nullptr;
     if(!original)return 1;
     auto dot=makeDot();
-    if(!dot || !SetSystemCursor(dot,32512)) {DestroyCursor(original);return 2;}
+    if(!dot || !SetSystemCursor(dot,32512)) {
+        if(dot)DestroyCursor(dot);
+        DestroyCursor(original);
+        return 2;
+    }
     SetEvent(GetStdHandle(STD_OUTPUT_HANDLE));
     ReadFile(read,&command,1,&n,nullptr);
     if(!SetSystemCursor(original,32512))
@@ -119,21 +199,42 @@ inline int guardDot() {
     return 0;
 }
 class CursorDot {
-    HANDLE writer=nullptr,process=nullptr;
+    HANDLE writer=nullptr,process=nullptr,closing=nullptr;
+    void reapClosing(DWORD timeoutMs) {
+        if(!closing)return;
+        if(WaitForSingleObject(closing,timeoutMs)==WAIT_OBJECT_0) {
+            CloseHandle(closing);closing=nullptr;
+        }
+    }
 public:
-    ~CursorDot(){stop();}
-    void stop() {
+    ~CursorDot(){stop(1500);reapClosing(1500);if(closing){CloseHandle(closing);closing=nullptr;}}
+    bool isAlive() const {
+        return process && WaitForSingleObject(process,0)==WAIT_TIMEOUT;
+    }
+    void stop(DWORD waitMs=250) {
         if(writer){CloseHandle(writer);writer=nullptr;}
-        if(process){WaitForSingleObject(process,1500);CloseHandle(process);process=nullptr;}
+        if(process) {
+            if(WaitForSingleObject(process,waitMs)==WAIT_OBJECT_0) {
+                CloseHandle(process);process=nullptr;
+            } else {
+                if(closing){CloseHandle(closing);}
+                closing=process;process=nullptr;
+            }
+        }
     }
     bool start() {
-        if(process)return WaitForSingleObject(process,0)==WAIT_TIMEOUT;
+        reapClosing(200);
+        if(closing)return false;
+        if(process) {
+            if(isAlive())return true;
+            stop(0);
+        }
         SECURITY_ATTRIBUTES sa{sizeof(sa),nullptr,TRUE};
         HANDLE read=nullptr;
         if(!CreatePipe(&read,&writer,&sa,0))return false;
         HANDLE ready=CreateEventW(&sa,TRUE,FALSE,nullptr);
         if(!ready || !SetHandleInformation(writer,HANDLE_FLAG_INHERIT,0)) {
-            CloseHandle(read);if(ready)CloseHandle(ready);stop();return false;
+            CloseHandle(read);if(ready)CloseHandle(ready);stop(0);return false;
         }
         STARTUPINFOW si{};si.cb=sizeof(si);si.dwFlags=STARTF_USESTDHANDLES;
         si.hStdInput=read;si.hStdOutput=ready;si.hStdError=ready;
@@ -148,7 +249,7 @@ public:
             ok=WriteFile(writer,"D",1,&n,nullptr) && WaitForMultipleObjects(2,wait,FALSE,3000)==WAIT_OBJECT_0;
         }
         CloseHandle(ready);
-        if(!ok)stop();
+        if(!ok)stop(250);
         return ok;
     }
 };

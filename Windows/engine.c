@@ -3,12 +3,13 @@
 #include <stdlib.h>
 #include <string.h>
 
-struct Engine { JSRuntime *runtime; JSContext *ctx; JSValue frame; };
+struct Engine { JSRuntime *runtime; JSContext *ctx; JSValue frame; JSValue resetFn; };
 
 void mochi_stop(Engine *e) {
     if (!e) return;
     if (e->ctx) {
         JS_FreeValue(e->ctx, e->frame);
+        JS_FreeValue(e->ctx, e->resetFn);
         JS_FreeContext(e->ctx);
     }
     if (e->runtime) JS_FreeRuntime(e->runtime);
@@ -20,6 +21,7 @@ Engine *mochi_start(const char *source, size_t length) {
     Engine *e = calloc(1,sizeof(*e));
     if (!e) return NULL;
     e->frame = JS_UNDEFINED;
+    e->resetFn = JS_UNDEFINED;
     e->runtime = JS_NewRuntime();
     if (!e->runtime) goto fail;
     JS_SetMemoryLimit(e->runtime, 32*1024*1024);
@@ -31,11 +33,18 @@ Engine *mochi_start(const char *source, size_t length) {
     JS_FreeValue(ctx, result);
     JSValue global = JS_GetGlobalObject(ctx);
     e->frame = JS_GetPropertyStr(ctx, global, "nativeFrame");
+    e->resetFn = JS_GetPropertyStr(ctx, global, "resetPlayer");
     JS_FreeValue(ctx,global);
     if (JS_IsFunction(ctx,e->frame)) return e;
 fail:
     mochi_stop(e);
     return NULL;
+}
+
+void mochi_reset(Engine *e) {
+    if (!e || !e->ctx || !JS_IsFunction(e->ctx, e->resetFn)) return;
+    JSValue result = JS_Call(e->ctx, e->resetFn, JS_UNDEFINED, 0, NULL);
+    JS_FreeValue(e->ctx, result);
 }
 
 int mochi_frame(Engine *e, const double input[23], double *out, size_t capacity) {

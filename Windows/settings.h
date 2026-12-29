@@ -79,14 +79,16 @@ struct Settings {
                 && value<(o.labels.empty()?2:o.labels.size()))o.value=int(value);
         }
     }
-    void save()const {
+    bool save()const {
         HKEY key;
-        if(RegCreateKeyExW(HKEY_CURRENT_USER,prefKey,0,nullptr,0,KEY_SET_VALUE,nullptr,&key,nullptr))return;
+        if(RegCreateKeyExW(HKEY_CURRENT_USER,prefKey,0,nullptr,0,KEY_SET_VALUE,nullptr,&key,nullptr)!=ERROR_SUCCESS)return false;
+        bool ok=true;
         for(const auto& o:options) {
             DWORD value=o.value;
-            RegSetValueExW(key,o.name,0,REG_DWORD,(BYTE*)&value,sizeof(value));
+            if(RegSetValueExW(key,o.name,0,REG_DWORD,(BYTE*)&value,sizeof(value))!=ERROR_SUCCESS)ok=false;
         }
         RegCloseKey(key);
+        return ok;
     }
     void apply(Input& a) const {
         static constexpr int sizes[]={44,56,68,88,114,142},naps[]={8,15,25,60,180},tune[]={50,75,100,125,160};

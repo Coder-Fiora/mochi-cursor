@@ -32,23 +32,25 @@ class Desktop {
     HMONITOR monitor=nullptr;
     MONITORINFO info{sizeof(info)};
     POINT last{};
+    double logicalX=0,logicalY=0;
+    bool hasLogical=false;
     float scale=1;
-    int lastAction=-1;
+    int lastAction=-1,renderFailures=0;
     bool paused=false,locked=false,suspended=false,menuOpen=false,shown=false;
-    bool useDot=false,hotkey=false,queued=false,blocked=false,registered=false;
-    double nextDraw=0,lastDraw=0,nextCheck=0,lastMove=0,lastSound=-1;
+    bool useDot=false,hotkey=false,queued=false,blocked=false,registered=false,saveWarned=false;
+    double nextDraw=0,nextMove=0,lastDraw=0,nextCheck=0,lastMove=0,lastSound=-1;
     int timerPeriod=0;
     void rate(int ms) {
         if(timerPeriod==ms)return;
         if(timerPeriod)KillTimer(host,1);
         timerPeriod=ms;
-        if(ms)SetTimer(host,1,ms,nullptr);
+        if(ms && !SetTimer(host,1,ms,nullptr))timerPeriod=0;
     }
     bool inactive()const {return paused||locked||suspended||menuOpen;}
     void hide() {
         if(shown)ShowWindow(overlay,SW_HIDE);
-        dot.stop();canvas.clearCycle();
-        shown=false;lastAction=-1;
+        dot.stop();canvas.clearCycle();painter.reset();
+        shown=false;hasLogical=false;lastAction=-1;
         input.down=input.buttons=input.wheel=0;
         input.volume=false;
         speaker.reset();
@@ -97,8 +99,14 @@ class Desktop {
             if(!(n==9 && settings.get(0)>=8) && v<int(settings.options[n].labels.size()))settings.options[n].value=v;
             if(n==9)sound(false);
         }
+        if(id==Pause && !paused)renderFailures=0;
         if(previousCoat!=settings.get(0)||!settings.enabled(Sound))PlaySoundW(nullptr,nullptr,0);
-        if(id==Reset || id>=Choice || (id>=Sound&&id<=Fullscreen))settings.save();
+        if(id==Reset || id>=Choice || (id>=Sound&&id<=Fullscreen)) {
+            if(!settings.save() && !saveWarned) {
+                saveWarned=true;
+                warn(L"无法将偏好写入注册表，当前设置仅在本次运行有效。");
+            }
+        }
         sync();
     }
     void showMenu() {
@@ -118,7 +126,8 @@ class Desktop {
         if(GetRawInputData(handle,RID_INPUT,&raw,&bytes,sizeof(RAWINPUTHEADER))==UINT(-1)
             || raw.header.dwType!=RIM_TYPEMOUSE || !rawButtons(input,raw.data.mouse))return;
         // Mouse reports may arrive at thousands of Hz. Coalesce until the next UI update.
-        if(!queued && (timerPeriod>20 || input.down || input.wheel)) {
+        bool urgentWheel=input.wheel!=0 && lastAction!=15;
+        if(!queued && (timerPeriod>20 || input.down || urgentWheel)) {
             queued=PostMessageW(host,redrawMessage,0,0)!=FALSE;
         }
     }
@@ -142,7 +151,14 @@ class Desktop {
         if(blocked){hide();rate(250);return;}
         bool moved=!shown||pos.x!=last.x||pos.y!=last.y;
         if(moved)lastMove=now;
-
+        if(!hasLogical) {
+            logicalX=pos.x/double(scale);
+            logicalY=pos.y/double(scale);
+            hasLogical=true;
+        } else if(moved) {
+            logicalX+=(pos.x-last.x)/double(scale);
+            logicalY+=(pos.y-last.y)/double(scale);
+        }
         last=pos;
         int buttons=(GetAsyncKeyState(VK_LBUTTON)&0x8000?1:0) |
                     (GetAsyncKeyState(VK_RBUTTON)&0x8000?2:0) |
@@ -153,15 +169,19 @@ class Desktop {
         bool active=now-lastMove<0.14;
         bool eco=settings.enabled(Energy);
         if(active)rate(eco?22:15);
-        bool discrete=changed||input.down||input.wheel||input.volume||input.manual>=0;
+        bool discrete=changed||input.down||(input.wheel!=0 && lastAction!=15)||input.volume||input.manual>=0;
         if(moved||buttons||discrete)canvas.clearCycle();
-        bool wake=moved && lastAction!=1 && lastAction!=2;
-        if(shown && !discrete && now<nextDraw && !wake) {
-            if(moved)canvas.move(overlay,pos);
-            return;
-        }
-        if(shown && now-lastDraw<0.009 && !wake && !discrete) {
-            if(moved)canvas.move(overlay,pos);
+        bool isMotion=(lastAction==1 || lastAction==2 || lastAction==13 || lastAction==15);
+        bool wake=moved && !isMotion;
+        auto& r=info.rcMonitor;
+        int edgeMargin=int(std::ceil(input.size*1.15f*scale));
+        bool nearEdge=(pos.x-r.left<edgeMargin)||(r.right-pos.x<edgeMargin)||
+                      (pos.y-r.top<edgeMargin)||(r.bottom-pos.y<edgeMargin);
+        if(shown && !discrete && !nearEdge && (now<nextDraw || now-lastDraw<0.009) && !wake) {
+            if(moved && now>=nextMove) {
+                canvas.move(overlay,pos);
+                nextMove=now+(eco?0.020:0.008);
+            }
             return;
         }
         if(canvas.ready() && canvas.replay(overlay,pos)) {
@@ -169,15 +189,22 @@ class Desktop {
             return;
         }
         input.t=now;
-        input.x=pos.x;input.y=pos.y;
-        auto& r=info.rcMonitor;
+        input.x=logicalX;input.y=logicalY;
         input.left=(pos.x-r.left)/scale;input.top=(pos.y-r.top)/scale;
         input.right=(r.right-pos.x)/scale;input.bottom=(r.bottom-pos.y)/scale;
-        if(!painter.sample(input)||!canvas.display(overlay,painter,input,pos,scale)) {
+        bool ok=painter.sample(input)&&canvas.display(overlay,painter,input,pos,scale);
+        if(!ok && renderFailures<1) {
+            renderFailures++;
+            if(painter.init()) {
+                ok=painter.sample(input)&&canvas.display(overlay,painter,input,pos,scale);
+            }
+        }
+        if(!ok) {
             hide();paused=true;rate(0);updateTray();
             warn(L"绘制小猫失败，已暂停。请重新打开 Mochi。");
             return;
         }
+        renderFailures=0;
         if(!shown) {
             ShowWindow(overlay,SW_SHOWNOACTIVATE);
             SetWindowPos(overlay,HWND_TOPMOST,0,0,0,0,SWP_NOSIZE|SWP_NOMOVE|SWP_NOACTIVATE);
@@ -186,6 +213,9 @@ class Desktop {
                 useDot=false;
                 warn(L"红点模式不可用，保留系统箭头。");
             }
+        } else if(useDot && !dot.isAlive()) {
+            dot.stop(0);
+            useDot=false;
         }
         int id=painter.action();
         if(painter.sound())sound(false);
@@ -194,9 +224,9 @@ class Desktop {
         input.down=input.wheel=0;input.volume=false;input.manual=-1;
         bool asleep=painter.quiet()==2 && !active;
         if(asleep)canvas.capture(eco);else canvas.clearCycle();
-        int interval=active?(eco?60:34):asleep?(eco?450:300):
+        int interval=active?(eco?46:28):asleep?(eco?450:300):
             painter.quiet()?(eco?230:150):id>=16?(eco?85:60):(eco?55:32);
-        lastDraw=now;nextDraw=now+interval*0.00088;
+        lastDraw=now;nextDraw=now+interval*0.00095;nextMove=now+(eco?0.020:0.008);
         if(!active)rate(asleep?150:std::min(interval,160));
     }
     static LRESULT CALLBACK dispatch(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
@@ -232,7 +262,7 @@ class Desktop {
         case WM_QUERYENDSESSION:hide();return TRUE;
         case WM_ENDSESSION:if(!wp)sync();return 0;
         case WM_DESTROY:
-            rate(0);hide();
+            rate(0);hide();speaker.stop();
             Shell_NotifyIconW(NIM_DELETE,&tray);
             WTSUnRegisterSessionNotification(host);
             if(hotkey)UnregisterHotKey(host,1);

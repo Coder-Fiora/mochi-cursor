@@ -116,7 +116,19 @@ inline bool verify(HWND window) {
     for(int i=0;i<25;i++)if(!layer.replay(window,POINT{80,90}))return false;
     layer.clearCycle();a.x+=15;a.t+=8;
     if(layer.ready()||!match(7))return false;
-    log<<"PASS sleep cache, replay and wake"<<std::endl;
+    // P2-05: painter.reset() resets sleep/motion state cleanly
+    painter.reset();
+    Input fresh;
+    fresh.t=a.t+10;fresh.nap=8;
+    if(!painter.sample(fresh)||painter.action()!=0)return false;
+    // P2-04: same-frame click+volume preserves paw pose and triggers sound; chord 3->1 drops to left
+    fresh.t+=0.2;fresh.buttons=1;fresh.down=1;fresh.volume=true;
+    if(!painter.sample(fresh)||painter.action()!=8||!painter.sound())return false;
+    fresh.t+=0.1;fresh.buttons=3;fresh.down=2;fresh.volume=false;
+    if(!painter.sample(fresh)||painter.action()!=10)return false;
+    fresh.t+=0.1;fresh.buttons=1;fresh.down=0;
+    if(!painter.sample(fresh)||painter.action()!=8)return false;
+    log<<"PASS sleep cache, replay, wake, resetPlayer and same-frame/chord input"<<std::endl;
     log<<"PASS click-through flags and layered DIB at 100%, 150%, 200%"<<std::endl;
     return true;
 }
