@@ -33,9 +33,12 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindo
     private var activePainter:Painter?
     private var sleepState:String?
     private var renderFailures=0
-    var painter:Painter {
+    private var renderErrorPaused=false
+    private var cursorRecoveryTimer:Timer?
+    private var cursorRecoveryAttempt=0
+    var painter:Painter? {
         if let current=activePainter {return current}
-        let current=Painter()
+        guard let current=Painter() else {return nil}
         if let state=sleepState {current.restore(state);sleepState=nil}
         activePainter=current
         return current
@@ -105,7 +108,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindo
         panel.contentView=pet
         let types:NSEvent.EventTypeMask=[.mouseMoved,.leftMouseDragged,.rightMouseDragged,.otherMouseDragged,
             .leftMouseDown,.rightMouseDown,.otherMouseDown,.leftMouseUp,.rightMouseUp,.otherMouseUp,.scrollWheel]
-        if let m=NSEvent.addGlobalMonitorForEvents(matching:types,handler:{[weak self] e in self?.input(e)}) {monitors.append(m);globalMonitorActive=true}
+        installGlobalMonitorIfNeeded()
         if let m=NSEvent.addLocalMonitorForEvents(matching:types,handler:{[weak self] e in self?.input(e);return e}) {monitors.append(m)}
         if let m=NSEvent.addLocalMonitorForEvents(matching:.keyDown,handler:{[weak self] e in
             if e.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command {
@@ -155,11 +158,49 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindo
             }
         }
     }
+    private func installGlobalMonitorIfNeeded() {
+        guard !globalMonitorActive else { return }
+        let types:NSEvent.EventTypeMask=[.mouseMoved,.leftMouseDragged,.rightMouseDragged,.otherMouseDragged,
+            .leftMouseDown,.rightMouseDown,.otherMouseDown,.leftMouseUp,.rightMouseUp,.otherMouseUp,.scrollWheel]
+        if let m=NSEvent.addGlobalMonitorForEvents(matching:types,handler:{[weak self] e in self?.input(e)}) {
+            monitors.append(m)
+            globalMonitorActive=true
+        }
+    }
+    private func scheduleCursorRecovery() {
+        guard cursorRecoveryTimer == nil, cursor.hidden else { return }
+        let delays = [0.5, 1.0, 2.0]
+        let delay = delays[min(cursorRecoveryAttempt, delays.count - 1)]
+        cursorRecoveryAttempt += 1
+        let t = Timer(timeInterval: delay, repeats: false) { [weak self] _ in
+            guard let self = self else { return }
+            self.cursorRecoveryTimer = nil
+            guard self.cursor.hidden else { self.cursorRecoveryAttempt = 0; return }
+            if self.cursor.show() {
+                self.cursorRecoveryAttempt = 0
+                self.pet.marker = false
+                self.pet.needsDisplay = true
+                if (self.paused || self.tracking || self.inactive || self.suspended) && self.panel.isVisible {
+                    self.panel.orderOut(nil)
+                }
+            } else {
+                self.pet.marker = true
+                self.pet.needsDisplay = true
+                self.scheduleCursorRecovery()
+            }
+        }
+        RunLoop.main.add(t, forMode: .common)
+        cursorRecoveryTimer = t
+    }
+    private func cancelCursorRecovery() {
+        cursorRecoveryTimer?.invalidate()
+        cursorRecoveryTimer = nil
+        cursorRecoveryAttempt = 0
+    }
     private func readInt(_ key:String, fallback:Int) -> Int {
         guard let raw = defaults.object(forKey:key) else { return fallback }
         if let num = raw as? NSNumber, CFGetTypeID(num) != CFBooleanGetTypeID() {
-            let d = num.doubleValue
-            if d.isFinite && d.rounded(.towardZero) == d { return Int(d) }
+            if let exact = Int(exactly: num.doubleValue) { return exact }
         }
         return fallback
     }
@@ -236,10 +277,15 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindo
     @objc func resumePet(_ note:Notification){
         suspendReasons.remove(reason(for:note.name))
         guard suspendReasons.isEmpty else { return }
+        installGlobalMonitorIfNeeded()
         volume.healthCheck()
         screenChange()
     }
     private func pauseForRenderError(){
+        if !renderErrorPaused {
+            fputs("Mochi: renderer unavailable or returned invalid frame; pausing pet.\n", stderr)
+        }
+        renderErrorPaused=true
         hidePet()
         paused=true
         setRate(0)
@@ -270,10 +316,18 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindo
         lastInput=now
     }
     func hidePet(){
-        _ = cursor.show()
-        if panel.isVisible {panel.orderOut(nil)}
+        let shown = cursor.show()
+        if !shown && cursor.hidden {
+            scheduleCursorRecovery()
+            pet.marker = true
+            pet.needsDisplay = true
+            if !panel.isVisible { panel.orderFrontRegardless() }
+        } else {
+            cancelCursorRecovery()
+            if panel.isVisible { panel.orderOut(nil) }
+        }
         if !suspended {pet.finishRest();sleepState=nil;activePainter?.reset(); suspended=true;lastTick = -1;lastIndex = -1}
-        press=0;wheel=0
+        action = -1;press=0;wheel=0
         lastScroll=CGEventSource.counterForEventType(.combinedSessionState,eventType:.scrollWheel)
     }
     func tick(){
@@ -313,14 +367,11 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindo
             pet.finishRest()
         }
         let shouldHide = !arrow && cursor.supported && !cursor.degraded && globalMonitorActive
-        // Window translation and animation sampling are independent. Do not
-        // throttle discrete input or a change of cursor position near any display edge.
+        // Window translation and animation sampling are independent. Always honor
+        // poseRate during continuous movement, including near screen edges.
         let trackingMouse = pos != lastPosition || now-lastInput<0.15
         let poseRate = power ? 18.0 : min(60,Double(maxRate)/2)
-        let edgeMargin = size * 1.15
-        let nearEdge = (pos.x - rect.minX < edgeMargin) || (rect.maxX - pos.x < edgeMargin) ||
-            (pos.y - rect.minY < edgeMargin) || (rect.maxY - pos.y < edgeMargin)
-        if !suspended && !prefsChanged && !changed && !nearEdge && action<0 && press==0 &&
+        if !suspended && !prefsChanged && !changed && action<0 && press==0 &&
             buttons==previousButtons && (wheel==0 || lastIndex==15) && trackingMouse &&
             lastIndex != 6 && now-lastPaint < 0.90/poseRate && panel.isVisible {
             let h=panel.frame.width/2
@@ -330,17 +381,18 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindo
         }
         lastPaint=now
         let args:[Any]=[now,pos.x,-pos.y,buttons,press,wheel,changed,nap,size,coat,pos.x-rect.minX,rect.maxY-pos.y,rect.maxX-pos.x,pos.y-rect.minY,action,!shouldHide,art]
-        var maybeFrame = painter.frame(args)
+        var maybeFrame = painter?.frame(args)
         if maybeFrame == nil && renderFailures < 1 {
             renderFailures += 1
             activePainter = nil
-            maybeFrame = painter.frame(args)
+            maybeFrame = painter?.frame(args)
         }
         guard let frame = maybeFrame else {
             pauseForRenderError()
             return
         }
         renderFailures = 0
+        renderErrorPaused = false
         prefsChanged=false
         let asleep=frame.index==6 && frame.quiet
         let hz:Int
@@ -361,18 +413,18 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindo
         if panel.frame.width != half*2 {
             panel.setFrame(NSRect(origin:origin,size:NSSize(width:half*2,height:half*2)),display:false)
         } else if panel.frame.origin != origin {panel.setFrameOrigin(origin)}
-        let cursorHidden: Bool
         if shouldHide {
-            cursorHidden = cursor.hide()
+            _ = cursor.hide()
+            cancelCursorRecovery()
         } else {
             _ = cursor.show()
-            cursorHidden = false
+            if cursor.hidden { scheduleCursorRecovery() } else { cancelCursorRecovery() }
         }
         pet.offset=CGPoint(x:pos.x-floor(pos.x),y:floor(pos.y)-pos.y)
-        pet.sprite=frame;pet.size=size;pet.marker=cursorHidden
-        if frame.data[3]==2 && pet.beginRest(painter,coat:coat,power:power) {
+        pet.sprite=frame;pet.size=size;pet.marker=cursor.hidden
+        if frame.data[3]==2, let currentPainter=activePainter, pet.beginRest(currentPainter,coat:coat,power:power) {
             setRate(2)
-            sleepState=painter.snapshot()
+            sleepState=currentPainter.snapshot()
             if sleepState != nil {activePainter=nil}
         }
         pet.needsDisplay=true
@@ -380,7 +432,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindo
         suspended=false
     }
     func menuWillOpen(_ menu:NSMenu){tracking=true; hidePet();setRate(0)}
-    func menuDidClose(_ menu:NSMenu){tracking=false;setRate(30)}
+    func menuDidClose(_ menu:NSMenu){tracking=false;installGlobalMonitorIfNeeded();setRate(30)}
     func menuNeedsUpdate(_ menu:NSMenu){
         menu.removeAllItems()
         func item(_ title:String,_ selector:Selector?,_ parent:NSMenu?=nil,_ tag:Int=0,_ on:Bool=false)->NSMenuItem {
@@ -392,7 +444,16 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindo
             let sub=NSMenu();item(title,nil).submenu=sub
             for (i,s) in list.enumerated(){_=item(s,selector,sub,i,i==index)}
         }
-        let statusText = paused ? "麻薯猫  ·  已暂停" : (!globalMonitorActive ? "麻薯猫  ·  运行中（输入监听受限）" : "麻薯猫  ·  运行中")
+        let statusText: String
+        if paused {
+            statusText = renderErrorPaused ? "麻薯猫  ·  渲染异常已暂停" : "麻薯猫  ·  已暂停"
+        } else if !globalMonitorActive {
+            statusText = "麻薯猫  ·  运行中（输入监听受限）"
+        } else if cursor.degraded {
+            statusText = "麻薯猫  ·  运行中（系统箭头保留）"
+        } else {
+            statusText = "麻薯猫  ·  运行中"
+        }
         let label=item(statusText,nil);label.isEnabled=false
         _=item("打开游乐场与动作图鉴…",#selector(openPlayground))
         let hint=hotkey?.ref==nil ? "" : "     ⌃⌥⇧M"
@@ -421,7 +482,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindo
         }catch {NSApp.presentError(error)}
         sync()
     }
-    @objc func toggle(){paused.toggle();if !paused {renderFailures=0};hidePet();setRate(30);status.button?.appearsDisabled=paused;sync()}
+    @objc func toggle(){paused.toggle();if !paused {renderFailures=0;renderErrorPaused=false};hidePet();setRate(30);status.button?.appearsDisabled=paused;sync()}
     @objc func setCoat(_ i:NSMenuItem){defaults.set(i.tag,forKey:"coat");sync()}
     @objc func setSize(_ i:NSMenuItem){defaults.set(sizes[i.tag],forKey:"size");sync()}
     @objc func setRest(_ i:NSMenuItem){defaults.set(rests[i.tag],forKey:"nap");sync()}
@@ -512,7 +573,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindo
         }
     }
     func applicationWillTerminate(_ n:Notification){
-        timer?.invalidate();volume.stop();cursor.show();panel?.orderOut(nil)
+        timer?.invalidate();cancelCursorRecovery();volume.stop();_ = cursor.show();panel?.orderOut(nil)
         for monitor in monitors {NSEvent.removeMonitor(monitor)}
         hotkey=nil
     }
@@ -534,15 +595,18 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindo
             precondition(flakyShow.hide() && flakyShow.show() && !flakyShow.hidden && retryCount == 3)
             print("CursorControl pairing & recovery PASS")
         }
-        // P2-08 Painter stream validation
+        // P2-08 / R2-P1-07 Painter stream & init validation
         do {
+            precondition(Painter(script: "this is invalid js {") == nil)
             precondition(!Painter.validate([]))
             precondition(!Painter.validate([0, 0, 0, 0, 0, 0, Double.nan]))
+            precondition(!Painter.validate([0, 0, 0, 0, 0, 1e100, 0, 1, 1, 3, 0, 10, 20]))
+            precondition(!Painter.validate([0, 0, 0, 0, 20, 7, 0, 1, 1, 3, 0, 10, 20]))
             precondition(!Painter.validate([0, 0, 0, 0, 0, 10, 0, 1, 1, 3]))
             precondition(!Painter.validate([0, 0, 0, 0, 0, 5, 0, 1, 1, 1, 99]))
             precondition(!Painter.validate([0, 0, 0, 0, 0, 6, 0, 1, 1, 2, 0, 10]))
             precondition(Painter.validate([0, 0, 0, 0, 0, 7, 0, 1, 1, 3, 0, 10, 20]))
-            print("Painter stream validation PASS")
+            print("Painter stream & init validation PASS")
         }
         // P2-07 SuspendReason OptionSet prevents premature resume
         do {
@@ -555,14 +619,15 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindo
             precondition(reasons.isEmpty)
             print("SuspendReason OptionSet PASS")
         }
+        guard let active = painter else { preconditionFailure("Painter init failed") }
         var a:[Any]=[0,123,150,0,0,0,false,8,68,0,200,200,200,200,-1,false,[0,0,0,0,100,100,1]]
-        _=painter.frame(a);a[0]=9.0
-        precondition(painter.frame(a)?.index==6)
-        sleepState=painter.snapshot()
+        _=active.frame(a);a[0]=9.0
+        precondition(active.frame(a)?.index==6)
+        sleepState=active.snapshot()
         activePainter=nil
         a[0]=17.0;a[1]=130
-        precondition(painter.frame(a)?.index==7)
-        painter.reset()
+        precondition(painter?.frame(a)?.index==7)
+        painter?.reset()
         let vs=volume.sample()
         print("Background support=\(cursor.supported), output properties=\(vs?.properties.count ?? 0)")
         let url=Bundle.main.url(forResource:"meow",withExtension:"wav")!
@@ -590,9 +655,9 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindo
         for n in 0..<20 {
             let now=10.0*Double(n)
             var args:[Any]=[now,100,100,0,0,0,false,25,136,n%colors.count,600,600,600,600,n,false]
-            _=painter.frame(args)!
+            _=painter?.frame(args)!
             args[0]=now+0.16;args[14] = -1
-            let frame=painter.frame(args)!
+            let frame=(painter?.frame(args))!
             precondition(frame.index==n && frame.data.allSatisfy{$0.isFinite})
             ctx.saveGState();ctx.translateBy(x:Double(n%4)*256+80,y:Double(n/4)*256+140)
             frame.draw(ctx,size:136,marker:true);ctx.restoreGState()
