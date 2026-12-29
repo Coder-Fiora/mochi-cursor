@@ -30,56 +30,209 @@ final class CursorControl {
 struct VolumeSample: Equatable {
     let device: UInt32
     let properties: [UInt32]
+    let slots: [UInt32?]
+
+    init(device: UInt32, properties: [UInt32], slots: [UInt32?]? = nil) {
+        self.device = device
+        self.properties = properties
+        self.slots = slots ?? properties.map { Optional($0) }
+    }
+
+    var hasReadableValues: Bool {
+        slots.contains { $0 != nil } || !properties.isEmpty
+    }
+
+    func hasConfirmedChange(from previous: VolumeSample) -> Bool {
+        guard device == previous.device else { return false }
+        let count = min(slots.count, previous.slots.count)
+        for i in 0..<count {
+            if let oldVal = previous.slots[i], let newVal = slots[i], oldVal != newVal {
+                return true
+            }
+        }
+        return false
+    }
 }
+
+struct AudioSubscription {
+    let registeredCount: Int
+    let hadFailure: Bool
+    let cancel: () -> Void
+}
+
 protocol AudioSource {
     func sample() -> VolumeSample?
     // nil selects the system default-output property. Return a cancellation closure.
     func listen(device: UInt32?, queue: DispatchQueue, notify: @escaping () -> Void) -> () -> Void
+    func listenWithStatus(device: UInt32?, queue: DispatchQueue, notify: @escaping () -> Void) -> AudioSubscription
+}
+
+extension AudioSource {
+    func listenWithStatus(device: UInt32?, queue: DispatchQueue, notify: @escaping () -> Void) -> AudioSubscription {
+        let cancel = listen(device: device, queue: queue, notify: notify)
+        return AudioSubscription(registeredCount: -1, hadFailure: false, cancel: cancel)
+    }
+}
+
+// Stable C function pointer so CoreAudio add/remove match exact (proc, clientData) identity
+// without Swift block re-bridging leaks.
+private let coreAudioListenerProc: AudioObjectPropertyListenerProc = { _, _, _, clientData in
+    guard let rawPtr = clientData else { return noErr }
+    let token = Unmanaged<CoreAudioSubscriptionToken>.fromOpaque(rawPtr).takeUnretainedValue()
+    token.enqueueNotification()
+    return noErr
+}
+
+private final class CoreAudioSubscriptionToken {
+    private let lock = NSLock()
+    private let objectID: AudioObjectID
+    private let queue: DispatchQueue
+    private var addresses: [AudioObjectPropertyAddress] = []
+    private var clientData: UnsafeMutableRawPointer?
+    private var notify: (() -> Void)?
+    private var cancelled = false
+    private(set) var addFailures = 0
+    private(set) var removeFailures = 0
+
+    init(objectID: AudioObjectID, queue: DispatchQueue, notify: @escaping () -> Void) {
+        self.objectID = objectID
+        self.queue = queue
+        self.notify = notify
+    }
+
+    var registeredCount: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return addresses.count
+    }
+
+    func enqueueNotification() {
+        lock.lock()
+        let active = !cancelled && notify != nil
+        lock.unlock()
+        guard active else { return }
+        queue.async { [weak self] in
+            guard let self = self else { return }
+            let callback: (() -> Void)?
+            self.lock.lock()
+            callback = self.cancelled ? nil : self.notify
+            self.lock.unlock()
+            callback?()
+        }
+    }
+
+    @discardableResult
+    func add(selector: UInt32, scope: AudioObjectPropertyScope, element: UInt32 = 0) -> OSStatus {
+        var address = AudioObjectPropertyAddress(mSelector: selector, mScope: scope, mElement: element)
+        guard AudioObjectHasProperty(objectID, &address) else { return OSStatus(kAudioHardwareUnknownPropertyError) }
+        lock.lock()
+        if cancelled {
+            lock.unlock()
+            return OSStatus(kAudioHardwareIllegalOperationError)
+        }
+        if clientData == nil {
+            clientData = Unmanaged.passRetained(self).toOpaque()
+        }
+        let rawPtr = clientData
+        lock.unlock()
+        let status = AudioObjectAddPropertyListener(objectID, &address, coreAudioListenerProc, rawPtr)
+        lock.lock()
+        if status == noErr {
+            addresses.append(address)
+        } else {
+            addFailures += 1
+        }
+        lock.unlock()
+        return status
+    }
+
+    func finishSetup() {
+        lock.lock()
+        let shouldRelease = addresses.isEmpty && clientData != nil
+        let ptr = shouldRelease ? clientData : nil
+        if shouldRelease { clientData = nil }
+        lock.unlock()
+        if let ptr = ptr {
+            Unmanaged<CoreAudioSubscriptionToken>.fromOpaque(ptr).release()
+        }
+    }
+
+    func cancel() {
+        lock.lock()
+        if cancelled {
+            lock.unlock()
+            return
+        }
+        cancelled = true
+        let toRemove = addresses
+        let ptr = clientData
+        addresses.removeAll()
+        clientData = nil
+        notify = nil
+        lock.unlock()
+        guard let ptr = ptr else { return }
+        var failures = 0
+        for var address in toRemove {
+            let status = AudioObjectRemovePropertyListener(objectID, &address, coreAudioListenerProc, ptr)
+            if status != noErr { failures += 1 }
+        }
+        if failures > 0 {
+            lock.lock()
+            removeFailures += failures
+            lock.unlock()
+        }
+        Unmanaged<CoreAudioSubscriptionToken>.fromOpaque(ptr).release()
+    }
+
+    deinit { cancel() }
 }
 
 struct CoreAudioSource: AudioSource {
     // Read only. Read the virtual main, individual channel volumes and mute,
     // since output devices do not all implement the same controls.
     func read(_ source: UInt32, _ selector: UInt32, _ channel: UInt32 = 0, global: Bool = false) -> UInt32? {
-        var address = AudioObjectPropertyAddress(mSelector:selector,
-                mScope:global ? kAudioObjectPropertyScopeGlobal : kAudioObjectPropertyScopeOutput,
-                mElement:channel)
-        var word:UInt32 = 0, bytes:UInt32 = 4
-        guard AudioObjectHasProperty(source,&address),
-              AudioObjectGetPropertyData(source,&address,0,nil,&bytes,&word) == noErr else{return nil}
+        var address = AudioObjectPropertyAddress(mSelector: selector,
+                mScope: global ? kAudioObjectPropertyScopeGlobal : kAudioObjectPropertyScopeOutput,
+                mElement: channel)
+        var word: UInt32 = 0, bytes: UInt32 = 4
+        guard AudioObjectHasProperty(source, &address),
+              AudioObjectGetPropertyData(source, &address, 0, nil, &bytes, &word) == noErr else { return nil }
         return word
     }
     func sample() -> VolumeSample? {
-        guard let device=read(AudioObjectID(kAudioObjectSystemObject),kAudioHardwarePropertyDefaultOutputDevice,global:true), device != 0 else {return nil}
-        let list=[read(device,kAudioDevicePropertyVolumeScalar), read(device,kAudioDevicePropertyVolumeScalar,1),
-                  read(device,kAudioDevicePropertyVolumeScalar,2), read(device,kAudioDevicePropertyMute),
-                  read(device,kAudioHardwareServiceDeviceProperty_VirtualMainVolume)].compactMap{$0}
-        return VolumeSample(device:device,properties:list)
+        guard let device = read(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyDefaultOutputDevice, global: true),
+              device != 0 else { return nil }
+        let slots: [UInt32?] = [
+            read(device, kAudioDevicePropertyVolumeScalar, 0),
+            read(device, kAudioDevicePropertyVolumeScalar, 1),
+            read(device, kAudioDevicePropertyVolumeScalar, 2),
+            read(device, kAudioDevicePropertyMute, 0),
+            read(device, kAudioHardwareServiceDeviceProperty_VirtualMainVolume, 0)
+        ]
+        return VolumeSample(device: device, properties: slots.compactMap { $0 }, slots: slots)
     }
-    func listen(device: UInt32?, queue: DispatchQueue, notify: @escaping () -> Void) -> () -> Void {
+    func listenWithStatus(device: UInt32?, queue: DispatchQueue, notify: @escaping () -> Void) -> AudioSubscription {
         let id = device ?? AudioObjectID(kAudioObjectSystemObject)
         let scope = device == nil ? kAudioObjectPropertyScopeGlobal : kAudioObjectPropertyScopeOutput
-        var addresses = [AudioObjectPropertyAddress]()
-        let callback: AudioObjectPropertyListenerBlock = { _, _ in notify() }
-        func add(_ selector: UInt32, _ element: UInt32 = 0) {
-            var address = AudioObjectPropertyAddress(mSelector: selector, mScope: scope, mElement: element)
-            if AudioObjectHasProperty(id, &address),
-               AudioObjectAddPropertyListenerBlock(id, &address, queue, callback) == noErr {
-                addresses.append(address)
-            }
-        }
+        let token = CoreAudioSubscriptionToken(objectID: id, queue: queue, notify: notify)
         if device == nil {
-            add(kAudioHardwarePropertyDefaultOutputDevice)
+            token.add(selector: kAudioHardwarePropertyDefaultOutputDevice, scope: scope)
         } else {
-            for channel: UInt32 in [0, 1, 2] { add(kAudioDevicePropertyVolumeScalar, channel) }
-            add(kAudioDevicePropertyMute)
-            add(kAudioHardwareServiceDeviceProperty_VirtualMainVolume)
-        }
-        return {
-            for var address in addresses {
-                AudioObjectRemovePropertyListenerBlock(id, &address, queue, callback)
+            for channel: UInt32 in [0, 1, 2] {
+                token.add(selector: kAudioDevicePropertyVolumeScalar, scope: scope, element: channel)
             }
+            token.add(selector: kAudioDevicePropertyMute, scope: scope)
+            token.add(selector: kAudioHardwareServiceDeviceProperty_VirtualMainVolume, scope: scope)
         }
+        token.finishSetup()
+        return AudioSubscription(
+            registeredCount: token.registeredCount,
+            hadFailure: token.addFailures > 0,
+            cancel: { token.cancel() }
+        )
+    }
+    func listen(device: UInt32?, queue: DispatchQueue, notify: @escaping () -> Void) -> () -> Void {
+        listenWithStatus(device: device, queue: queue, notify: notify).cancel
     }
 }
 
@@ -106,6 +259,11 @@ final class VolumeObserver {
         }
     }
 
+    func healthCheck() {
+        guard let session = current else { return }
+        queue.async { session.healthCheck() }
+    }
+
     func stop() {
         guard let session = current else { return }
         current = nil
@@ -121,9 +279,17 @@ final class VolumeObserver {
         var previous: VolumeSample?
         var removeSystem: (() -> Void)?
         var removeDevice: (() -> Void)?
+        var systemSubHealthy = false
+        var deviceSubHealthy = false
+        var boundHadEmptyProps = false
         var change: (() -> Void)?
         var pending = false
-        var retries = 0
+        var pendingExternal = false
+        var emptyRetries = 0
+        var internalHandoffs = 0
+        var flapCount = 0
+        var lastBindTime = 0.0
+        var recoveryAttempts = 0
 
         init(source: AudioSource, queue: DispatchQueue) {
             self.source = source
@@ -132,46 +298,131 @@ final class VolumeObserver {
 
         func start(_ handler: @escaping () -> Void) {
             change = handler
-            removeSystem = source.listen(device: nil, queue: queue) { [weak self] in self?.schedule() }
-            refresh()
+            bindSystem()
+            refresh(external: true)
         }
 
-        func schedule(delay: Int = 50) {
-            guard change != nil, !pending else { return }
+        private func bindSystem() {
+            removeSystem?()
+            let sub = source.listenWithStatus(device: nil, queue: queue) { [weak self] in
+                self?.schedule(delay: 50, external: true)
+            }
+            removeSystem = sub.cancel
+            systemSubHealthy = (sub.registeredCount != 0 && !sub.hadFailure)
+        }
+
+        func healthCheck() {
+            guard change != nil else { return }
+            if !systemSubHealthy { bindSystem() }
+            recoveryAttempts = 0
+            internalHandoffs = 0
+            schedule(delay: 50, external: true)
+        }
+
+        func schedule(delay: Int = 50, external: Bool = false) {
+            guard change != nil else { return }
+            if external { pendingExternal = true }
+            guard !pending else { return }
             pending = true
             queue.asyncAfter(deadline: .now() + .milliseconds(delay)) { [weak self] in
                 guard let self = self, self.change != nil else { return }
+                let wasExternal = self.pendingExternal
                 self.pending = false
-                self.refresh()
+                self.pendingExternal = false
+                self.refresh(external: wasExternal)
             }
         }
 
-        func refresh() {
+        private func bindDevice(_ device: UInt32, hasProps: Bool) {
+            removeDevice?()
+            let sub = source.listenWithStatus(device: device, queue: queue) { [weak self] in
+                self?.schedule(delay: 50, external: true)
+            }
+            removeDevice = sub.cancel
+            deviceSubHealthy = (sub.registeredCount != 0 && !sub.hadFailure)
+            boundHadEmptyProps = !hasProps
+            lastBindTime = ProcessInfo.processInfo.systemUptime
+        }
+
+        func refresh(external: Bool) {
             guard let next = source.sample() else {
                 // Device handoff can briefly return no default output. Keep the
                 // existing subscription until the new ID is known; bound retries.
-                if retries < 3 {
-                    retries += 1
-                    schedule(delay: 200)
+                if emptyRetries < 3 {
+                    emptyRetries += 1
+                    schedule(delay: 200, external: false)
                 }
                 return
             }
-            retries = 0
+            emptyRetries = 0
             let old = previous
-            previous = next
+            let now = ProcessInfo.processInfo.systemUptime
+
             if old?.device != next.device {
-                removeDevice?()
-                removeDevice = source.listen(device: next.device, queue: queue) { [weak self] in
-                    self?.schedule()
+                previous = next
+                recoveryAttempts = 0
+                if !external {
+                    // Device ID changed during an internal post-bind verification read (flapping).
+                    // Cap self-triggered rebinds so alternating IDs cannot loop at 20 Hz.
+                    if internalHandoffs >= 3 {
+                        return
+                    }
+                    internalHandoffs += 1
+                } else {
+                    internalHandoffs = 0
                 }
-                schedule() // cover the gap between reading and subscribing
-            } else if old?.properties != next.properties {
-                change?()
+                if now - lastBindTime < 1.0 {
+                    flapCount = min(flapCount + 1, 6)
+                } else {
+                    flapCount = 0
+                }
+                bindDevice(next.device, hasProps: next.hasReadableValues)
+                // Cover the gap between reading and subscribing, with backoff when flapping internally.
+                let followDelay = external ? 50 : min(2000, 100 << min(flapCount, 4))
+                if internalHandoffs < 3 {
+                    schedule(delay: followDelay, external: false)
+                }
+                return
+            }
+
+            // Same device ID.
+            internalHandoffs = 0
+            if now - lastBindTime >= 1.5 { flapCount = 0 }
+
+            let recoveredProps = boundHadEmptyProps && next.hasReadableValues
+            let needsResubscribe = recoveredProps || (!deviceSubHealthy && external && recoveryAttempts < 3)
+            if needsResubscribe {
+                recoveryAttempts += 1
+                bindDevice(next.device, hasProps: next.hasReadableValues)
+                previous = next
+                return
+            }
+
+            if let prev = old {
+                // Preserve any previously known slot values if a channel temporarily fails to read,
+                // and only fire change when a slot with a prior known value actually changes.
+                let changed = next.hasConfirmedChange(from: prev)
+                if prev.slots.count == next.slots.count {
+                    var mergedSlots = next.slots
+                    for i in 0..<mergedSlots.count where mergedSlots[i] == nil {
+                        mergedSlots[i] = prev.slots[i]
+                    }
+                    previous = VolumeSample(device: next.device, properties: next.properties, slots: mergedSlots)
+                } else {
+                    previous = next
+                }
+                if changed {
+                    change?()
+                }
+            } else {
+                previous = next
             }
         }
 
         func stop() {
             change = nil
+            pending = false
+            pendingExternal = false
             removeSystem?()
             removeDevice?()
             removeSystem = nil
