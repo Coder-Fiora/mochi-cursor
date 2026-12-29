@@ -65,7 +65,7 @@ class Desktop {
         int n=settings.get(9);
         if(n==3)n=int(GetTickCount64()%3);
         lastSound=now;
-        PlaySoundW(MAKEINTRESOURCEW(purr?113:110+n),instance,SND_RESOURCE|SND_ASYNC|SND_NODEFAULT);
+        PlaySoundW(MAKEINTRESOURCEW(voiceResource(settings.get(0),purr,n)),instance,SND_RESOURCE|SND_ASYNC|SND_NODEFAULT);
     }
     void sync() {
         settings.apply(input);canvas.clearCycle();
@@ -80,23 +80,24 @@ class Desktop {
         if(id==Playground && !openPlayground())warn(L"无法打开离线游乐场。请检查默认浏览器设置。");
         if(id==Login && !toggleLogin())warn(L"无法修改当前用户的登录启动项。");
         if(id==Dot)useDot=!useDot;
+        const int previousCoat=settings.get(0);
         if(id==Reset){settings=Settings();useDot=false;}
         if(id==About) {
             MessageBoxW(host,L"左键托盘猫头暂停或继续，右键可装扮小猫。\n"
-                L"左键、右键和中键分别伸爪，拖动推毛线球，滚轮打滚，快速晃动会转晕，调节音量会喵叫。\n\n"
+                L"左键、右键和中键分别伸爪，拖动推毛线球，滚轮打滚，快速晃动会转晕，调节音量时宠物会叫。\n\n"
                 L"红点只替换普通箭头，暂停和退出会恢复。游乐场在浏览器中离线运行，偏好独立保存。\n"
                 L"快捷键 Ctrl + Alt + Shift + M（若未被其他程序占用）。\n\n"
                 L"Mochi Cursor · MIT · 含 QuickJS-ng，详见 LICENSE.txt。",
-                L"麻薯猫 1.3.0",MB_OK|MB_ICONINFORMATION);
+                L"麻薯猫 1.3.1",MB_OK|MB_ICONINFORMATION);
         }
         if(id>=Demo && id<Demo+20){paused=false;input.manual=id-Demo;}
         if(id>=Sound&&id<=Fullscreen) settings.options[10+id-Sound].value^=1;
         if(id>=Choice&&id<Choice+10*choiceStride) {
             int n=(id-Choice)/choiceStride,v=(id-Choice)%choiceStride;
-            if(v<int(settings.options[n].labels.size()))settings.options[n].value=v;
+            if(!(n==9 && settings.get(0)>=8) && v<int(settings.options[n].labels.size()))settings.options[n].value=v;
             if(n==9)sound(false);
         }
-        if(!settings.enabled(Sound))PlaySoundW(nullptr,nullptr,0);
+        if(previousCoat!=settings.get(0)||!settings.enabled(Sound))PlaySoundW(nullptr,nullptr,0);
         if(id==Reset || id>=Choice || (id>=Sound&&id<=Fullscreen))settings.save();
         sync();
     }

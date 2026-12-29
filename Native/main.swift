@@ -11,7 +11,16 @@ defaults.register(defaults:settings)
 let sizes=[44,56,68,88,114,142]
 let rests=[8,15,25,60,180]
 let colors=["黑芝麻","焦糖橘","奶油白","蓝莓灰","海盐布偶","焦糖三花","奶牛牛","银虎斑美短","柴犬","柯基","垂耳兔","仓鼠","小狐狸","小熊猫"]
-let actions=["待机","散步","奔跑","坐下","加载","趴下","睡觉","醒来","左爪","右爪","双爪","转晕摔倒","呼噜转身","伸懒腰","喵叫","打滚","舔毛","挠耳朵","打哈欠","踩奶"]
+let petVoices=["shiba","corgi","bunny","hamster","fox","panda"]
+func voiceName(coat:Int,reply:Bool,variant:Int) -> String {
+    if petVoices.indices.contains(coat-8) {
+        return petVoices[coat-8] + (reply ? "_reply" : "")
+    }
+    if reply {return "purr"}
+    let voices=["meow","chirp","soft"]
+    return voices[voices.indices.contains(variant) ? variant : Int.random(in:0..<voices.count)]
+}
+let actions=["待机","散步","奔跑","坐下","加载","趴下","睡觉","醒来","左爪","右爪","双爪","转晕摔倒","轻晃转身","伸懒腰","叫声","打滚","舔毛","挠耳朵","打哈欠","踩奶"]
 
 final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelegate, WKScriptMessageHandler, WKNavigationDelegate {
     private var activePainter:Painter?
@@ -138,17 +147,17 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindo
     func loadSettings(){
         for k in settings.keys {pref[k]=defaults.object(forKey:k)}
         size=defaults.double(forKey:"size");nap=defaults.double(forKey:"nap")
+        let oldCoat=coat
         coat=min(colors.count-1,max(0,defaults.integer(forKey:"coat")))
         arrow=defaults.bool(forKey:"arrow");power=defaults.bool(forKey:"energy");hideFull=defaults.bool(forKey:"fullscreen")
         art=["iris","pattern","band","accessory","sensitivity","distance","antics"].map{defaults.integer(forKey:$0)}
         clockID=0;full.next=0;lastIndex = -1;prefsChanged=true
-        if !defaults.bool(forKey:"sound"){sound?.stop();sound=nil}
+        if coat != oldCoat || !defaults.bool(forKey:"sound"){sound?.stop();sound=nil}
     }
-    func callCat(_ purring:Bool=false){
+    func playVoice(_ purring:Bool=false){
         guard defaults.bool(forKey:"sound") && (!purring || defaults.bool(forKey:"purr")) else{return}
         let variant=defaults.integer(forKey:"voiceID")
-        let voices=["meow","chirp","soft"]
-        let name=purring ? "purr" : voices[voices.indices.contains(variant) ? variant : Int.random(in:0..<voices.count)]
+        let name=voiceName(coat:coat,reply:purring,variant:variant)
         guard let url=Bundle.main.url(forResource:name,withExtension:"wav") else{return}
         if sound==nil || soundKey != name {sound=try? AVAudioPlayer(contentsOf:url);soundKey=name}
         sound?.volume=purring ? 0.34:0.48;sound?.currentTime=0;sound?.play()
@@ -222,7 +231,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindo
         if pos.y >= rect.maxY-NSStatusBar.system.thickness && !runTest {
             hidePet();setRate(6)
             if changed && defaults.bool(forKey:"sound") && now-lastCall>0.27 {
-                lastCall=now;callCat()
+                lastCall=now;playVoice()
             }
             return
         }
@@ -260,11 +269,11 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindo
         else if buttons != 0 && frame.index==lastIndex && now-lastInput>0.35 {hz=power ? 6:12}
         else {hz=power ? 18:32}
         setRate(hz)
-        if frame.index==12 && lastIndex != 12 {callCat(true)}
+        if frame.index==12 && lastIndex != 12 {playVoice(true)}
         lastIndex=frame.index
         lastPosition=pos;lastTick=now;previousButtons=buttons
         action = -1;press=0;wheel=0;ticks+=1
-        if frame.meow {callCat()}
+        if frame.meow {playVoice()}
         let half=ceil(size*(0.77+0.56*max(1,Double(art[5])/100))+4)
         let origin=CGPoint(x:floor(pos.x)-half,y:floor(pos.y)-half)
         if panel.frame.width != half*2 {
@@ -393,7 +402,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindo
     func userContentController(_ u:WKUserContentController,didReceive message:WKScriptMessage){
         guard message.frameInfo.isMainFrame, message.frameInfo.request.url?.isFileURL==true,
               let m=message.body as? [String:Any] else{return}
-        if m["voice"] as? Bool == true {callCat(m["rumble"] as? Bool == true);return}
+        if m["voice"] as? Bool == true {playVoice(m["rumble"] as? Bool == true);return}
         if let b=m["login"] as? Bool, b != (SMAppService.mainApp.status == .enabled){toggleLogin();return}
         let limits=["iris":5,"pattern":5,"band":5,"accessory":4,"voiceID":3]
         for (k,maxVal) in limits {if let v=m[k] as? Int,(0...maxVal).contains(v){defaults.set(v,forKey:k)}}
@@ -432,10 +441,23 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindo
         let vs=volume.sample()
         print("Background support=\(cursor.supported), output properties=\(vs?.properties.count ?? 0)")
         let url=Bundle.main.url(forResource:"meow",withExtension:"wav")!
-        for name in ["chirp","soft","purr"]{
+        precondition(petVoices.count+8==colors.count)
+        var recordings=Set<String>()
+        for i in colors.indices {
+            for v in 0...3 {
+                for reply in [false,true] {
+                    let name=voiceName(coat:i,reply:reply,variant:v)
+                    if i>=8 {precondition(name==petVoices[i-8]+(reply ? "_reply" : ""))}
+                    recordings.insert(name)
+                }
+            }
+        }
+        precondition(recordings.count==16)
+        for name in recordings{
            let sound=try! AVAudioPlayer(contentsOf:Bundle.main.url(forResource:name,withExtension:"wav")!)
            precondition(sound.duration>0.4)
         }
+        print("Voice selection and decode 16/16 PASS")
         let audio=try! AVAudioPlayer(contentsOf:url)
         print("Audio: \(audio.duration)s")
         let ctx=CGContext(data:nil,width:1024,height:1280,bitsPerComponent:8,bytesPerRow:4096,space:CGColorSpaceCreateDeviceRGB(),bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue)!

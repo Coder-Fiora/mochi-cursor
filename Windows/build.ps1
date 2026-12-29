@@ -8,7 +8,7 @@ if ($LASTEXITCODE) { throw 'Mochi compilation failed' }
 $dist = Join-Path $out 'Mochi'
 New-Item $dist -ItemType Directory -Force | Out-Null
 Copy-Item "$out/Release/Mochi.exe","$out/LICENSE.txt","$PSScriptRoot/README.txt" $dist -Force
-$zip = Join-Path $out 'Mochi-1.3.0-Windows-x64.zip'
+$zip = Join-Path $out 'Mochi-1.3.1-Windows-x64.zip'
 Compress-Archive -Path $dist -DestinationPath $zip -Force
 $test = Join-Path $out 'unpacked'
 Expand-Archive -Path $zip -DestinationPath $test -Force

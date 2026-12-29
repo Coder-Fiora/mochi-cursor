@@ -90,3 +90,23 @@ for(let coat=8;coat<14;coat++){
   }
 }
 console.log('PASS 3516 new pet frames, stride height and rabbit hop')
+
+// The panda's thick strokes overlap. Their order must follow the skeleton,
+// including when a side-on view reverses the joints' relative depths.
+Mochi.configure({pattern:0,iris:0,band:0,accessory:0})
+for(const key of ['walk','run','purr','roll'])for(let j=0;j<120;j++){
+ const t=j/120, yaw=Math.PI/2+.5*Math.sin(t*2*Math.PI)
+ const d=draw(key,t,yaw,13,false,1,null,{turn:.82*Math.sin(4*t*Math.PI),stop:0,earKick:0})
+ const bands=[]
+ for(let i=0;i<d.length;i+=4+d[i+3]){
+   if(d[i+2]>=14 && d[i+3]===6 && (d[i]===0xffb560||d[i]===0x972f20)){
+     bands.push([d[i],d[i+5],d[i+6],d[i+8],d[i+9]])
+   }
+ }
+ assert.ok(bands.length>=12)
+ for(let i=0;i<12;i++){
+    assert.equal(bands[i][0],i%4>=2?0xffb560:0x972f20)
+    if(i)assert.deepEqual(bands[i-1].slice(3),bands[i].slice(1,3))
+ }
+}
+console.log('PASS 480 red panda tail frames across walk, run, turn and roll')

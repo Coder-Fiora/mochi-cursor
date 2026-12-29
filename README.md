@@ -2,15 +2,15 @@
 
 让喜欢的小动物跟着鼠标跑。点击时它会伸爪，滚动时会打滚，放着不动就会趴下睡觉。支持 **Windows 10/11 x64** 和 **macOS 13+**。
 
-**[下载 Windows 免安装版](https://github.com/Coder-Fiora/mochi-cursor/releases/download/v1.3.0/Mochi-1.3.0-Windows-x64.zip)** · **[下载 Mac 通用版](https://github.com/Coder-Fiora/mochi-cursor/releases/download/v1.3.0/Mochi-1.3.0-Mac-Universal.zip)** · [离线游乐场](https://github.com/Coder-Fiora/mochi-cursor/releases/download/v1.3.0/Playground.html) · [MIT 许可证](LICENSE)
+**[下载 Windows 免安装版](https://github.com/Coder-Fiora/mochi-cursor/releases/download/v1.3.1/Mochi-1.3.1-Windows-x64.zip)** · **[下载 Mac 通用版](https://github.com/Coder-Fiora/mochi-cursor/releases/download/v1.3.1/Mochi-1.3.1-Mac-Universal.zip)** · [离线游乐场](https://github.com/Coder-Fiora/mochi-cursor/releases/download/v1.3.1/Playground.html) · [MIT 许可证](LICENSE)
 
-**1.3.0** 新增柴犬、柯基、垂耳兔、仓鼠、小狐狸和小熊猫。点击 Mac 菜单栏猫头或右键 Windows 托盘猫头，打开「宠物与毛色」切换。跑步时四肢交替落地，步频随鼠标速度变化。所有宠物共用原有音效。
+**1.3.1** 为柴犬、柯基、垂耳兔、仓鼠、小狐狸和小熊猫分别配上了叫声和轻晃回应，修复了小熊猫等宠物转向时尾巴色带闪烁的问题。点击 Mac 菜单栏猫头或右键 Windows 托盘猫头，打开「宠物与毛色」切换。跑步时四肢交替落地，步频随鼠标速度变化。猫咪仍可选择原有音色。
 
 ![麻薯猫的动作演示](Mochi.gif)
 
 ## Windows
 
-下载并解压 `Mochi-1.3.0-Windows-x64.zip`，双击 **Mochi.exe**。支持 Windows 10 1703 及以上的 x64 系统和 Windows 11 x64。无需单独安装 JavaScript 运行时。此版本未做 Windows 代码签名，下载后可用 Releases 中的 SHA-256 校验文件核对。
+下载并解压 `Mochi-1.3.1-Windows-x64.zip`，双击 **Mochi.exe**。支持 Windows 10 1703 及以上的 x64 系统和 Windows 11 x64。无需单独安装 JavaScript 运行时。此版本未做 Windows 代码签名，下载后可用 Releases 中的 SHA-256 校验文件核对。
 
 - **左键点托盘猫头**暂停或继续。**右键**换装、调灵敏度、试听声音、播放动作、切换节能模式或退出。在隐藏图标中也可以找到猫头。
 - 快捷键为 **Ctrl + Alt + Shift + M**。默认保留系统箭头。可在托盘菜单选择「普通箭头换成红点」，仅在本次运行生效。红点中心为点击位置，文本编辑和缩放等光标仍使用系统样式。
@@ -35,7 +35,7 @@
 
 [Mac 安装说明](安装与使用.txt)
 
-**1.3.0 保留了 1.2.2 的音频修复**。修复了部分音频驱动重复发送默认输出通知时，音量监听反复注册、CPU 占用升高和应用无响应的问题。更新前请先退出旧版，再替换原来的 Mochi.app。
+**1.3.1 保留了 1.2.2 的音频修复**。修复了部分音频驱动重复发送默认输出通知时，音量监听反复注册、CPU 占用升高和应用无响应的问题。更新前请先退出旧版，再替换原来的 Mochi.app。
 
 从 Releases 下载名称以 `Mac-Universal.zip` 结尾的文件。解压，把 `Mochi.app` 拖到「应用程序」后打开。发布包使用本地临时签名，未经过 Apple 公证。
 
@@ -50,13 +50,13 @@
 | 中键或同时按下左右键 | 伸出双爪 |
 | 按住左键拖动 | 伸懒腰、推毛线球，不改动正常的拖放操作 |
 | 滚轮或触控板双指滚动 | 向对应方向打滚 |
-| 连续小幅往返 | 呼噜、转身 |
+| 连续小幅往返 | 转身并发出轻晃回应 |
 | 快速大幅往返 | 转晕、摔倒、冒星星，再站起 |
-| 调整默认输出设备音量 | 张嘴喵叫。有独立的音效开关，系统静音时听不到声音 |
+| 调整默认输出设备音量 | 发出当前宠物的叫声。有独立的音效开关，系统静音时听不到声音 |
 | 静止 | 先坐下，再趴下睡觉。默认 25 秒后睡着，移动会唤醒 |
 | 游乐场中点击 meow.txt | 坐下并显示加载动画，不打开真实文件 |
 
-游乐场右上角点衣服图标，可在黑芝麻、焦糖橘、奶油白、蓝莓灰、海盐布偶、焦糖三花、奶牛牛、银虎斑美短及六种新宠物中选择，也可单独搭配花纹、瞳色、项圈、蝴蝶结、星星发夹或三角巾。Mac 版内置游乐场会同步到桌面。提供 6 档大小、5 档入睡时间、3 种猫叫和呼噜声。开启随机小动作后，在入睡前可能出现舔毛、挠耳朵、打哈欠或踩奶。入睡时间太短时会跳过这些动作。
+游乐场右上角点衣服图标，可在黑芝麻、焦糖橘、奶油白、蓝莓灰、海盐布偶、焦糖三花、奶牛牛、银虎斑美短及六种新宠物中选择，也可单独搭配花纹、瞳色、项圈、蝴蝶结、星星发夹或三角巾。Mac 版内置游乐场会同步到桌面。提供 6 档大小、5 档入睡时间、3 种猫叫、呼噜声和 6 组其他动物的拟声音效。开启随机小动作后，在入睡前可能出现舔毛、挠耳朵、打哈欠或踩奶。入睡时间太短时会跳过这些动作。
 
 动作灵敏度调整奔跑和晃动的判定，跟随距离只改变小猫与红点的相对位置。全屏暂停按前台应用可见窗口与显示器边界判断，默认开启。无边框应用可能触发，部分游戏或画中画可能无法识别。指针位置按显示器刷新能力最高调度至 120 Hz，节能模式限制为 45 Hz。小猫骨骼独立更新，移动时最高 60 帧，随机小动作通常每秒 16 帧。建议日常关闭游乐场窗口。
 
@@ -66,7 +66,7 @@
 
 ## 动作图鉴
 
-下载后双击 `Playground.html` 即可在浏览器体验，页面不依赖外部文件。独立网页只能感知页面内的操作，用 M 或点击“调音量”试听猫叫。触屏可长按模拟右键、三指模拟中键、双指滑动模拟滚轮。
+下载后双击 `Playground.html` 即可在浏览器体验，页面不依赖外部文件。独立网页只能感知页面内的操作，用 M 或点击“调音量”试听宠物叫声。触屏可长按模拟右键、三指模拟中键、双指滑动模拟滚轮。
 
 用 S 切换游乐场和图鉴。选择 20 个动作中的任意一个，空格暂停或播放，左右方向键逐帧查看，B 显示骨骼。拖动模型连续旋转，点底座的方向点切换视角。可用 0.25、0.5、1 倍速度播放。图鉴合计 586 帧，所有帧都可以直接选取。导出当前帧得到透明背景的 1024 × 1024 PNG。导出精灵图时每格 320 × 320，按每行 8 格排布，保留所选视角、毛色和骨骼开关。
 
@@ -111,7 +111,7 @@
 - `Mochi.app/Contents/MacOS/Mochi --verify` 检查本机音频属性、解码和原生渲染。
 - `Mochi.app/Contents/MacOS/Mochi --webtest` 打开独立的 WebKit 测试窗口，检查图鉴和骨骼并退出。
 - `Mochi.app/Contents/MacOS/Mochi --smoke` 短暂显示桌面小猫和红点，检查暂停后浮层撤销。请先退出常驻版。
-- 浏览器自动化测试需要 Node、Chrome，执行 `npm install --prefix .build playwright-core@1.55.0` 后运行 `node Tests/ui.cjs` 和 `node Tests/wardrobe.cjs`。
+- 浏览器自动化测试需要 Node、Chrome，执行 `npm install --prefix .build playwright-core@1.55.0` 后运行 `node Tests/ui.cjs` 、`node Tests/wardrobe.cjs` 和 `node Tests/voices.cjs`。
 
 只生成离线网页可执行 `python3 package_web.py`。修改 `Web/` 或音频后，请同时更新生成的 `Playground.html`。
 

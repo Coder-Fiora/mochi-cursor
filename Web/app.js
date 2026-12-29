@@ -27,8 +27,17 @@ function catFace(i){
 }
 $('logo').innerHTML=catFace(0);
 const defaults={sound:true,coat:0,size:68,nap:25,arrow:false,paused:false,iris:0,pattern:0,band:0,accessory:0,voiceID:0,sensitivity:100,distance:100,purr:true,antics:true,fullscreen:true,energy:false};
-const sounds=['MEOW_WAV','CHIRP_WAV','SOFT_WAV','PURR_WAV'];
-let currentSound=-1;
+const catSounds=['MEOW_WAV','CHIRP_WAV','SOFT_WAV','PURR_WAV'];
+// Same order as the six non-cat entries in Mochi.coats. Call and gentle response.
+const petSounds=[
+ ['SHIBA_WAV','SHIBA_REPLY_WAV'],
+ ['CORGI_WAV','CORGI_REPLY_WAV'],
+ ['BUNNY_WAV','BUNNY_REPLY_WAV'],
+ ['HAMSTER_WAV','HAMSTER_REPLY_WAV'],
+ ['FOX_WAV','FOX_REPLY_WAV'],
+ ['PANDA_WAV','PANDA_REPLY_WAV']
+];
+let currentSound=null,voiceCoat=-1;
 let opts={...defaults},tab='play',player=new Player(),noticeTimer;
 if(!native)try{Object.assign(opts,JSON.parse(localStorage.getItem('mochi.settings.v1')))}catch{}
 function button(parent,text,fn,title=text){
@@ -67,6 +76,15 @@ function wardrobe(){
 let signature='',paintRevision=0;
 function updatePrefs(){
  Mochi.configure(opts);
+ if(voiceCoat!==opts.coat){
+   $('voice').pause();
+   voiceCoat=opts.coat;
+   const pet=petSounds[voiceCoat-8];
+   $('voiceID').hidden=!!pet;
+   $('voiceLabel').textContent=pet?coats[voiceCoat][0]+'叫声':'猫叫声';
+   $('replyLabel').textContent=pet?'轻晃时回应':'轻晃时呼噜';
+   $('listen').title='试听'+$('voiceLabel').textContent;
+ }
  heads.forEach((b,i)=>mark(b,opts.coat===i));
  eyes.forEach((b,i)=>mark(b,opts.iris===i));bands.forEach((b,i)=>mark(b,opts.band===i));
  $('bandLabel').hidden=opts.accessory===4;
@@ -83,17 +101,17 @@ function updatePrefs(){
  }
  if(!opts.sound)$('voice').pause();
 }
-window.volumeChange=()=>{if(tab==='play'){manual=14}else meow()};
+window.volumeChange=()=>{if(tab==='play'){manual=14}else playVoice()};
 window.appState=o=>{Object.assign(opts,o);updatePrefs()};
 for(let id of ['size','nap','pattern','accessory','voiceID','sensitivity','distance'])$(id).onchange=e=>commit({[id]:+e.target.value});
 for(let id of ['paused','arrow','purr','antics','energy','fullscreen'])$(id).onchange=e=>commit({[id]:e.target.checked});
 $('login').onchange=e=>{if(native)native.postMessage({login:e.target.checked})};
 $('surprise').onclick=()=>{const pick=n=>Math.floor(Math.random()*n);commit({coat:pick(coats.length),pattern:0,accessory:pick(4),band:pick(6),iris:pick(6)})};
-$('listen').onclick=()=>{if(!opts.sound)commit({sound:true});meow()};
+$('listen').onclick=()=>{if(!opts.sound)commit({sound:true});playVoice()};
 for(let id of ['distance','sensitivity'])$(id).oninput=e=>{opts[id]=+e.target.value;updatePrefs()};
 $('restore').onclick=()=>{commit(defaults);notice('已恢复默认设置')};
 if(!native)document.querySelectorAll('.desktop').forEach(e=>e.hidden=true);
-$('tips').innerHTML=(native?'关闭窗口后，宠物仍在桌面跟随。点击菜单栏猫头可退出，按 ⌃⌥⇧M 可暂停或继续。大小同时影响桌面和游乐场。':'在游乐场内移动、点击或滚动鼠标。按 M 模拟调音量，按 S 切换视图。网页无法读取系统音量。')+'<br><br>轻晃会呼噜，连续大幅晃动会转晕。触屏长按出右爪，三指点按出双爪，双指滑动打滚。<br><br>图鉴中按空格播放或暂停，按 ← → 逐帧查看。';
+$('tips').innerHTML=(native?'关闭窗口后，宠物仍在桌面跟随。点击菜单栏猫头可退出，按 ⌃⌥⇧M 可暂停或继续。大小同时影响桌面和游乐场。':'在游乐场内移动、点击或滚动鼠标。按 M 模拟调音量，按 S 切换视图。网页无法读取系统音量。')+'<br><br>轻晃时宠物会回应，连续大幅晃动会转晕。触屏长按出右爪，三指点按出双爪，双指滑动打滚。<br><br>图鉴中按空格播放或暂停，按 ← → 逐帧查看。';
 $('tips').innerHTML+='<br><br>装扮可调整瞳色、花纹和配饰。灵敏度控制奔跑和晃动的触发难度，跟随距离改变宠物与点击位置的间隔。节能模式会降低动画帧率。';
 function page(n){
   ['closet','general','tips'].forEach((id,i)=>{$(id).hidden=n!==i;mark($('pages').children[i],i===n)});
@@ -107,15 +125,17 @@ function prefs(open,n=1){
 $('more').onclick=()=>prefs($('prefs').hidden||$('closet').hidden,0);
 $('settings').onclick=()=>prefs($('prefs').hidden||$('general').hidden,1);$('close').onclick=()=>prefs(false);
 document.addEventListener('pointerdown',e=>{if(!e.target.closest('#settings,#prefs,#more'))prefs(false)},true);
-function meow(purring=false){
+function playVoice(purring=false){
  if(!opts.sound||(purring&&!opts.purr))return;
  if(native){native.postMessage({voice:true,rumble:purring});return}
- const id=purring?3:opts.voiceID===3?Math.floor(Math.random()*3):opts.voiceID;
+ const pet=petSounds[opts.coat-8];
+ const variant=opts.voiceID===3?Math.floor(Math.random()*3):opts.voiceID;
+ const sound=pet?pet[Number(purring)]:catSounds[purring?3:variant];
  const voice=$('voice');
- if(id!==currentSound){voice.src='data:audio/wav;base64,'+sounds[id];currentSound=id}
+ if(sound!==currentSound){voice.src='data:audio/wav;base64,'+sound;currentSound=sound}
  voice.volume=purring?.34:.45;voice.currentTime=0;voice.play().catch(()=>{});
 }
-$('sound').onclick=()=>{commit({sound:!opts.sound});if(opts.sound)meow();else $('voice').pause()};
+$('sound').onclick=()=>{commit({sound:!opts.sound});if(opts.sound)playVoice();else $('voice').pause()};
 function mode(next){
  tab=next;let play=next==='play';document.body.classList.toggle('playing',play);
  $('play').hidden=!play;$('sheet').hidden=play;mark($('goPlay'),play);mark($('goSheet'),!play);
@@ -133,7 +153,7 @@ function drawSprite(canvas,key,t,angle=-.78,scale=118,bones=false,coat=opts.coat
 }
 const triggers=[
  ['移动','walk',.17,'移动指针，快速移动就会奔跑'],['左键','left',.41,'点击鼠标左键'],['右键','right',.39,'点击鼠标右键'],['中键','both',.41,'按下滚轮或同时按下左右键'],
- ['拖毛线球','stretch',.46,'按住左键拖动'],['加载','load',.15,'点击 meow.txt'],['滚轮','roll',.35,'滚动鼠标或双指滑动'],['调音量','meow',.34,'试听喵叫（M）'],
+ ['拖毛线球','stretch',.46,'按住左键拖动'],['加载','load',.15,'点击 meow.txt'],['滚轮','roll',.35,'滚动鼠标或双指滑动'],['调音量','meow',.34,'试听叫声（M）'],
  ['轻晃','purr',.18,'小幅往返晃动'],['使劲晃','dizzy',.57,'连续大幅往返晃动'],['休息','sleep',.7,'安静不动时先坐下，再趴下入睡']
 ];
 const dock=triggers.map(([label,key,t,tip],i)=>{
@@ -171,7 +191,7 @@ function demo(i){
  const key=dock[i].key;
  resetStage();demoAt=clock();demoLength=byKey[key].d;manual=byKey[key].id;
  showToy=i===4;player.rest=demoAt;
- if(key==='meow'){meow();manualSound=true}
+ if(key==='meow'){playVoice();manualSound=true}
  if(i===4)$('toy').hidden=true;
 }
 let manualSound=false;
@@ -228,8 +248,8 @@ function stageTick(now,dt){
  const w=stage.clientWidth,h=stage.clientHeight;
  const size=Math.min(h*.62,w*(w<640?.54:.41),325)*clamp(Math.sqrt(opts.size/68),.75,1.28);
  const s=player.update(now,pointer.x,pointer.y,pointer.buttons,pointer.down,pointer.wheel,false,opts.nap,manual);
- if(s.sound&&!manualSound)meow();
- if(s.key==='purr'&&active!==8)meow(true);
+ if(s.sound&&!manualSound)playVoice();
+ if(s.key==='purr'&&active!==8)playVoice(true);
  pointer.down=pointer.wheel=0;manual=-1;manualSound=false;
  const isDemo=now-demoAt<demoLength;
  if($('toy').hidden&&(!isDemo||!showToy))$('toy').hidden=false;
@@ -271,7 +291,7 @@ function renderControls(){
  $('duration').textContent=clip.d+' 秒';
  $('timeline').max=clip.n-1;
 }
-function choose(k){clip=k;frame=0;elapsed=0;playing=true;buildStrip();if(k.key==='meow'||k.key==='purr')meow(k.key==='purr')}
+function choose(k){clip=k;frame=0;elapsed=0;playing=true;buildStrip();if(k.key==='meow'||k.key==='purr')playVoice(k.key==='purr')}
 function buildStrip(){
  paintRevision++;renderControls();$('frames').replaceChildren();
  film=Array.from({length:clip.n},(_,n)=>{

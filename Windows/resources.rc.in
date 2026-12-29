@@ -7,9 +7,21 @@
 111 WAVE "@ROOT@/Assets/chirp.wav"
 112 WAVE "@ROOT@/Assets/soft.wav"
 113 WAVE "@ROOT@/Assets/purr.wav"
+114 WAVE "@ROOT@/Assets/shiba.wav"
+115 WAVE "@ROOT@/Assets/shiba_reply.wav"
+116 WAVE "@ROOT@/Assets/corgi.wav"
+117 WAVE "@ROOT@/Assets/corgi_reply.wav"
+118 WAVE "@ROOT@/Assets/bunny.wav"
+119 WAVE "@ROOT@/Assets/bunny_reply.wav"
+120 WAVE "@ROOT@/Assets/hamster.wav"
+121 WAVE "@ROOT@/Assets/hamster_reply.wav"
+122 WAVE "@ROOT@/Assets/fox.wav"
+123 WAVE "@ROOT@/Assets/fox_reply.wav"
+124 WAVE "@ROOT@/Assets/panda.wav"
+125 WAVE "@ROOT@/Assets/panda_reply.wav"
 1 VERSIONINFO
-FILEVERSION 1,3,0,0
-PRODUCTVERSION 1,3,0,0
+FILEVERSION 1,3,1,0
+PRODUCTVERSION 1,3,1,0
 FILEOS VOS_NT_WINDOWS32
 FILETYPE VFT_APP
 BEGIN
@@ -18,9 +30,9 @@ BEGIN
     BLOCK "040904B0"
     BEGIN
       VALUE "FileDescription", "Mochi Cursor"
-      VALUE "FileVersion", "1.3.0"
+      VALUE "FileVersion", "1.3.1"
       VALUE "ProductName", "Mochi Cursor"
-      VALUE "ProductVersion", "1.3.0"
+      VALUE "ProductVersion", "1.3.1"
       VALUE "OriginalFilename", "Mochi.exe"
     END
   END

@@ -66,10 +66,20 @@ inline bool verify(HWND window) {
     Overlay toy;
     if(!toy.display(window,painter,drag,POINT{32,45},1.5f))return false;
     a.t=drag.t+2;
-    for(int id=110;id<=113;id++)
+    for(int coat=0;coat<14;coat++) {
+        for(int v=0;v<3;v++) {
+            if(voiceResource(coat,false,v)!=(coat<8?110+v:114+2*(coat-8)))return false;
+            if(voiceResource(coat,true,v)!=(coat<8?113:115+2*(coat-8)))return false;
+        }
+    }
+    prefs.options[0].value=13;
+    menu=prefs.menu(false,false,true);
+    if(!menu || GetMenuItemID(menu,12)!=UINT(Choice+9*choiceStride))return false;
+    DestroyMenu(menu);
+    for(int id=110;id<=125;id++)
         if(resource(id,L"WAVE").substr(0,4)!="RIFF")return false;
     if(resource(102).find("nativeFrame")==std::string::npos||resource(103).empty()) return false;
-    log<<"PASS paws, wheel, volume, nap, wake, embedded HTML and WAVs"<<std::endl;
+    log<<"PASS paws, wheel, volume, nap, wake, embedded HTML and 16 WAVs"<<std::endl;
     Bitmap sheet(800,640,PixelFormat32bppPARGB);
     {
         Graphics canvas(&sheet);

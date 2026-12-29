@@ -50,6 +50,11 @@ struct Option {
     int value;
     std::vector<const wchar_t*> labels;
 };
+// 110..113 are the original cat voices. Other pets have consecutive call/reply pairs.
+inline int voiceResource(int coat,bool reply,int catVariant) {
+    if(coat>=8 && coat<14)return 114+2*(coat-8)+int(reply);
+    return reply?113:110+catVariant;
+}
 struct Settings {
     std::vector<Option> options={
         {L"Coat",L"宠物与毛色",0,{L"黑芝麻",L"焦糖橘",L"奶油白",L"蓝莓灰",L"海盐布偶",L"焦糖三花",L"奶牛牛",L"银虎斑美短",L"柴犬",L"柯基",L"垂耳兔",L"仓鼠",L"小狐狸",L"小熊猫"}},
@@ -62,7 +67,7 @@ struct Settings {
         {L"Sensitivity",L"动作灵敏度",2,{L"50%",L"75%",L"100%",L"125%",L"160%"}},
         {L"Distance",L"跟随距离",2,{L"50%",L"75%",L"100%",L"125%",L"160%"}},
         {L"Voice",L"叫声",0,{L"喵呜",L"短叫",L"轻声",L"随机"}},
-        {L"Sound",L"开启音效",1,{}},{L"Purr",L"呼噜声",1,{}},{L"Antics",L"随机小动作",1,{}},
+        {L"Sound",L"开启音效",1,{}},{L"Purr",L"轻晃时回应",1,{}},{L"Antics",L"随机小动作",1,{}},
         {L"Eco",L"节能模式",0,{}},{L"Full",L"全屏时暂停",1,{}}
     };
     int get(int i)const{return options[i].value;}
@@ -107,12 +112,16 @@ struct Settings {
         line();
         for(int i=0;i<10;i++) {
             const auto& o=options[i];
+            if(i==9 && get(0)>=8) {
+                add(root,Choice+choiceStride*i,L"试听当前宠物叫声");
+                continue;
+            }
             HMENU m=group(o.title);
             for(int j=0;j<int(o.labels.size());j++)add(m,Choice+choiceStride*i+j,o.labels[j],get(i)==j);
         }
         HMENU motions=group(L"播放动作");
         const wchar_t* labels[]={L"待机",L"散步",L"奔跑",L"坐下",L"加载",L"趴下",L"睡觉",L"醒来",L"左爪",L"右爪",L"双爪",
-            L"转晕摔倒",L"呼噜转身",L"伸懒腰",L"喵叫",L"打滚",L"舔毛",L"挠耳朵",L"打哈欠",L"踩奶"};
+            L"转晕摔倒",L"轻晃转身",L"伸懒腰",L"叫声",L"打滚",L"舔毛",L"挠耳朵",L"打哈欠",L"踩奶"};
         for(int i=0;i<20;i++)add(motions,Demo+i,labels[i]);
         line();
         for(int i=Sound;i<=Fullscreen;i++) add(root,i,options[10+i-Sound].title,enabled(i));
@@ -120,7 +129,7 @@ struct Settings {
         add(root,Login,L"登录时启动",atLogin());
         line();
         add(root,Reset,L"恢复外观与行为默认值");
-        add(root,About,L"使用说明 · Mochi 1.2.0");
+        add(root,About,L"使用说明 · Mochi 1.3.1");
         add(root,Quit,L"退出麻薯猫");
         return root;
     }

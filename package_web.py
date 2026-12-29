@@ -7,9 +7,10 @@ for token,file in [('/*STYLE*/','style.css'),('/*ENGINE*/','engine.js'),('/*APP*
     doc=doc.replace(token,(web/file).read_text())
 # The embedded WebKit player uses native sound clips. Embed the samples only for standalone use.
 desktop=doc
-for name in ('meow','chirp','soft','purr'):
+for sound in sorted((root/'Assets').glob('*.wav')):
+    name=sound.stem
     desktop=desktop.replace(name.upper()+'_WAV','')
-    doc=doc.replace(name.upper()+'_WAV',b64encode((root/'Assets'/(name+'.wav')).read_bytes()).decode())
+    doc=doc.replace(name.upper()+'_WAV',b64encode(sound.read_bytes()).decode())
 (root/'Playground.html').write_text(doc)
 
 (root/'.build').mkdir(exist_ok=True)

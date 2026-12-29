@@ -6,8 +6,8 @@ const clips=[
  ['idle','待机','Idle',32,4],['walk','散步','Walk',16,.72],['run','奔跑','Run',12,.44],['sit','坐下','Sit',32,4],
  ['load','加载','Loading',32,3.2],['lie','趴下','Lie down',32,2.1],['sleep','睡觉','Sleep',32,3.6],['wake','醒来','Wake up',42,2.8],
  ['left','左爪','Left paw',16,.42],['right','右爪','Right paw',16,.42],['both','双爪','Both paws',20,.52],
- ['dizzy','转晕摔倒','Spin and fall',48,3.6],['purr','呼噜转身','Purr and turn',40,2.6],
- ['stretch','伸懒腰','Stretch',24,2.8],['meow','喵叫','Meow',28,1.1],['roll','打滚','Roll',24,.64],
+ ['dizzy','转晕摔倒','Spin and fall',48,3.6],['purr','轻晃转身','Happy turn',40,2.6],
+ ['stretch','伸懒腰','Stretch',24,2.8],['meow','叫声','Call',28,1.1],['roll','打滚','Roll',24,.64],
  ['groom','舔毛','Groom',36,2.6],['scratch','挠耳朵','Scratch',32,2.2],
  ['yawn','打哈欠','Yawn',32,2.65],['knead','踩奶','Knead',40,3.2]
 ].map(([key,name,en,n,d],id)=>({key,name,en,n,d,id}));
@@ -226,17 +226,22 @@ function draw(key,t,yaw=-.78,coat=0,bones=false,sign=1,transition=null,motion=nu
  ground([0,32+curl*1.5],32+abs(sy)*8-bounce*.55,8+abs(cy)*7,.115-bounce*.003);
  const pts=tail.map(P);
  bone(...pts);
+ // The round caps overlap by several joints. Keep the colour bands in
+ // anatomical order even when a bent segment changes camera depth.
+ const tailLayer=[],nearTail=[];
  for(let i=1;i<pts.length;i++){
    const t0=pts[i-1],t1=pts[i];
-   part(t1[2]-.4,buf=>{
-      let col=pattern>=3?(pattern===4&&i>8?0xe69039:patch):pattern===2&&coat?(i>=10?muzzle:i%4<2?stripe:shade):shade;
-      let width=4.5-2.0*(i/12)**2;
-      if(coat===8){width=5.5;col=i>=8?muzzle:fur;}
-      if(coat===9||bunny||ham){width=ham?4:6.8;col=muzzle;}
-      if(fox){width=4+7*sin(pi*i/13);col=i>8?muzzle:fur;}
-      if(panda){width=7+2*sin(pi*i/13);col=Math.floor((i-1)/2)%2?0xffb560:shade;}
-      limb(buf,t0,t1,width,col);
-   });
+   let col=pattern>=3?(pattern===4&&i>8?0xe69039:patch):pattern===2&&coat?(i>=10?muzzle:i%4<2?stripe:shade):shade;
+   let width=4.5-2.0*(i/12)**2;
+   if(coat===8){width=5.5;col=i>=8?muzzle:fur;}
+   if(coat===9||bunny||ham){width=ham?4:6.8;col=muzzle;}
+   if(fox){width=4+7*sin(pi*i/13);col=i>8?muzzle:fur;}
+   if(panda){width=7+2*sin(pi*i/13);col=Math.floor((i-1)/2)%2?0xffb560:shade;}
+   const path=line(t0,t1);
+   shape(tailLayer,col,path,width*2);
+   // Ease only the overlap with the body as the pet turns its back.
+   const front=sm(.04,.32,-cy-.025*(12-i));
+   if(front>0)add(nearTail,col,width*2,path,front);
  }
  // The spine is covered by a continuous rounded silhouette between hips and shoulders.
  bone(B,C,H);
@@ -425,8 +430,9 @@ function draw(key,t,yaw=-.78,coat=0,bones=false,sign=1,transition=null,motion=nu
     }
  });
  parts.sort((a,b)=>a.z-b.z);
- out.push(...border);
+ out.push(...border,...tailLayer);
  for(let p of parts)out.push(...p.buf);
+ out.push(...nearTail);
  function glitter(x,y,r,c){
     let pp=[];for(let i=0;i<8;i++){let k=i%2?.35:1;pp.push([x+r*k*cos(i*pi/4),y+r*k*sin(i*pi/4)])}
     add(effects,c,0,[...line(...pp),3]);
