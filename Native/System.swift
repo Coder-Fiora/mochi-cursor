@@ -107,35 +107,171 @@ protocol AudioSource {
 extension AudioSource {
     func listenWithStatus(device: UInt32?, queue: DispatchQueue, notify: @escaping () -> Void) -> AudioSubscription {
         let cancel = listen(device: device, queue: queue, notify: notify)
-        return AudioSubscription(registeredCount: -1, hadFailure: false, cancel: cancel)
+        return AudioSubscription(registeredCount: 1, hadFailure: false, cancel: cancel)
+    }
+}
+
+// Thread-safe registry mapping never-reused UInt64 token IDs to active callbacks.
+// CoreAudio receives only the integer token ID encoded in clientData (no raw heap pointer
+// dereference), so late or in-flight HAL callbacks after removal failure are always safe no-ops.
+final class CoreAudioTokenRegistry {
+    static let shared = CoreAudioTokenRegistry()
+    private static let queueKey = DispatchSpecificKey<ObjectIdentifier>()
+
+    private struct Entry {
+        let queue: DispatchQueue
+        let queueID: ObjectIdentifier
+        var notify: (() -> Void)?
+        var active: Bool
+        var pendingCoalesced: Bool
+        var inFlight: Int
+    }
+
+    private let cond = NSCondition()
+    private var nextID: UInt64 = 1
+    private var entries: [UInt64: Entry] = [:]
+
+    var activeTokenCount: Int {
+        cond.lock()
+        defer { cond.unlock() }
+        return entries.values.filter { $0.active }.count
+    }
+
+    var totalEntryCount: Int {
+        cond.lock()
+        defer { cond.unlock() }
+        return entries.count
+    }
+
+    func register(queue: DispatchQueue, notify: @escaping () -> Void) -> UInt64 {
+        let qid = ObjectIdentifier(queue)
+        if queue.getSpecific(key: Self.queueKey) == nil {
+            queue.setSpecific(key: Self.queueKey, value: qid)
+        }
+        cond.lock()
+        let id = nextID
+        nextID &+= 1
+        if nextID == 0 { nextID = 1 }
+        entries[id] = Entry(queue: queue, queueID: qid, notify: notify, active: true, pendingCoalesced: false, inFlight: 0)
+        cond.unlock()
+        return id
+    }
+
+    func dispatch(id: UInt64) {
+        cond.lock()
+        guard var entry = entries[id], entry.active, !entry.pendingCoalesced else {
+            cond.unlock()
+            return
+        }
+        entry.pendingCoalesced = true
+        entry.inFlight += 1
+        let queue = entry.queue
+        entries[id] = entry
+        cond.unlock()
+
+        queue.async { [weak self] in
+            guard let self = self else { return }
+            self.cond.lock()
+            let callback: (() -> Void)?
+            if var current = self.entries[id], current.active {
+                current.pendingCoalesced = false
+                callback = current.notify
+                self.entries[id] = current
+            } else {
+                callback = nil
+            }
+            self.cond.unlock()
+
+            callback?()
+
+            self.cond.lock()
+            if var current = self.entries[id] {
+                current.inFlight = max(0, current.inFlight - 1)
+                self.entries[id] = current
+                if current.inFlight == 0 {
+                    self.cond.broadcast()
+                }
+            }
+            self.cond.unlock()
+        }
+    }
+
+    func deactivate(id: UInt64) {
+        cond.lock()
+        if var entry = entries[id] {
+            entry.active = false
+            entry.notify = nil
+            entries[id] = entry
+        }
+        cond.unlock()
+    }
+
+    func removeAndDrain(id: UInt64) {
+        let currentQID = DispatchQueue.getSpecific(key: Self.queueKey)
+        cond.lock()
+        if var entry = entries[id] {
+            entry.active = false
+            entry.notify = nil
+            entries[id] = entry
+            let onSameQueue = (currentQID != nil && currentQID == entry.queueID)
+            if !onSameQueue {
+                let deadline = Date().addingTimeInterval(0.5)
+                while let cur = entries[id], cur.inFlight > 0 {
+                    if !cond.wait(until: deadline) { break }
+                }
+            }
+            entries.removeValue(forKey: id)
+        }
+        cond.unlock()
     }
 }
 
 // Stable C function pointer so CoreAudio add/remove match exact (proc, clientData) identity
-// without Swift block re-bridging leaks.
-private let coreAudioListenerProc: AudioObjectPropertyListenerProc = { _, _, _, clientData in
+// without Swift block re-bridging leaks or raw pointer use-after-free.
+let coreAudioListenerProc: AudioObjectPropertyListenerProc = { _, _, _, clientData in
     guard let rawPtr = clientData else { return noErr }
-    let token = Unmanaged<CoreAudioSubscriptionToken>.fromOpaque(rawPtr).takeUnretainedValue()
-    token.enqueueNotification()
+    let tokenID = UInt64(UInt(bitPattern: rawPtr))
+    CoreAudioTokenRegistry.shared.dispatch(id: tokenID)
     return noErr
 }
 
-private final class CoreAudioSubscriptionToken {
+final class CoreAudioSubscriptionToken {
+    typealias HasPropFn = (AudioObjectID, UnsafePointer<AudioObjectPropertyAddress>) -> Bool
+    typealias AddFn = (AudioObjectID, UnsafePointer<AudioObjectPropertyAddress>, AudioObjectPropertyListenerProc, UnsafeMutableRawPointer?) -> OSStatus
+    typealias RemoveFn = (AudioObjectID, UnsafePointer<AudioObjectPropertyAddress>, AudioObjectPropertyListenerProc, UnsafeMutableRawPointer?) -> OSStatus
+
     private let lock = NSLock()
     private let objectID: AudioObjectID
-    private let queue: DispatchQueue
+    private let registry: CoreAudioTokenRegistry
+    private let hasPropFn: HasPropFn
+    private let addFn: AddFn
+    private let removeFn: RemoveFn
     private var addresses: [AudioObjectPropertyAddress] = []
-    private var clientData: UnsafeMutableRawPointer?
-    private var notify: (() -> Void)?
+    private var tokenID: UInt64
     private var cancelled = false
     private(set) var addFailures = 0
     private(set) var removeFailures = 0
+    private(set) var removeSuccesses = 0
+    private(set) var failedAddresses: [AudioObjectPropertyAddress] = []
 
-    init(objectID: AudioObjectID, queue: DispatchQueue, notify: @escaping () -> Void) {
+    init(
+        objectID: AudioObjectID,
+        queue: DispatchQueue,
+        registry: CoreAudioTokenRegistry = .shared,
+        hasPropFn: @escaping HasPropFn = { AudioObjectHasProperty($0, $1) },
+        addFn: @escaping AddFn = { AudioObjectAddPropertyListener($0, $1, $2, $3) },
+        removeFn: @escaping RemoveFn = { AudioObjectRemovePropertyListener($0, $1, $2, $3) },
+        notify: @escaping () -> Void
+    ) {
         self.objectID = objectID
-        self.queue = queue
-        self.notify = notify
+        self.registry = registry
+        self.hasPropFn = hasPropFn
+        self.addFn = addFn
+        self.removeFn = removeFn
+        self.tokenID = registry.register(queue: queue, notify: notify)
     }
+
+    var idForTesting: UInt64 { tokenID }
 
     var registeredCount: Int {
         lock.lock()
@@ -143,36 +279,23 @@ private final class CoreAudioSubscriptionToken {
         return addresses.count
     }
 
-    func enqueueNotification() {
-        lock.lock()
-        let active = !cancelled && notify != nil
-        lock.unlock()
-        guard active else { return }
-        queue.async { [weak self] in
-            guard let self = self else { return }
-            let callback: (() -> Void)?
-            self.lock.lock()
-            callback = self.cancelled ? nil : self.notify
-            self.lock.unlock()
-            callback?()
-        }
+    private func clientDataPointer(for id: UInt64) -> UnsafeMutableRawPointer? {
+        UnsafeMutableRawPointer(bitPattern: UInt(truncatingIfNeeded: id))
     }
 
     @discardableResult
     func add(selector: UInt32, scope: AudioObjectPropertyScope, element: UInt32 = 0) -> OSStatus {
         var address = AudioObjectPropertyAddress(mSelector: selector, mScope: scope, mElement: element)
-        guard AudioObjectHasProperty(objectID, &address) else { return OSStatus(kAudioHardwareUnknownPropertyError) }
+        guard hasPropFn(objectID, &address) else { return OSStatus(kAudioHardwareUnknownPropertyError) }
         lock.lock()
         if cancelled {
             lock.unlock()
             return OSStatus(kAudioHardwareIllegalOperationError)
         }
-        if clientData == nil {
-            clientData = Unmanaged.passRetained(self).toOpaque()
-        }
-        let rawPtr = clientData
+        let rawPtr = clientDataPointer(for: tokenID)
         lock.unlock()
-        let status = AudioObjectAddPropertyListener(objectID, &address, coreAudioListenerProc, rawPtr)
+
+        let status = addFn(objectID, &address, coreAudioListenerProc, rawPtr)
         lock.lock()
         if status == noErr {
             addresses.append(address)
@@ -185,12 +308,12 @@ private final class CoreAudioSubscriptionToken {
 
     func finishSetup() {
         lock.lock()
-        let shouldRelease = addresses.isEmpty && clientData != nil
-        let ptr = shouldRelease ? clientData : nil
-        if shouldRelease { clientData = nil }
+        let empty = addresses.isEmpty
+        let id = tokenID
+        if empty { cancelled = true }
         lock.unlock()
-        if let ptr = ptr {
-            Unmanaged<CoreAudioSubscriptionToken>.fromOpaque(ptr).release()
+        if empty {
+            registry.removeAndDrain(id: id)
         }
     }
 
@@ -202,23 +325,46 @@ private final class CoreAudioSubscriptionToken {
         }
         cancelled = true
         let toRemove = addresses
-        let ptr = clientData
+        let id = tokenID
         addresses.removeAll()
-        clientData = nil
-        notify = nil
         lock.unlock()
-        guard let ptr = ptr else { return }
-        var failures = 0
+
+        // Step 1: immediately stop business delivery and release captured closures.
+        registry.deactivate(id: id)
+
+        // Step 2: remove every registered address with bounded retries for transient errors.
+        let rawPtr = clientDataPointer(for: id)
+        var stillFailed: [AudioObjectPropertyAddress] = []
+        var okCount = 0
         for var address in toRemove {
-            let status = AudioObjectRemovePropertyListener(objectID, &address, coreAudioListenerProc, ptr)
-            if status != noErr { failures += 1 }
+            var status: OSStatus = noErr
+            for attempt in 0..<3 {
+                status = removeFn(objectID, &address, coreAudioListenerProc, rawPtr)
+                if status == noErr ||
+                    status == OSStatus(kAudioHardwareBadObjectError) ||
+                    status == OSStatus(kAudioHardwareUnknownPropertyError) {
+                    okCount += 1
+                    break
+                }
+                if attempt < 2 {
+                    Thread.sleep(forTimeInterval: 0.005)
+                }
+            }
+            if status != noErr &&
+                status != OSStatus(kAudioHardwareBadObjectError) &&
+                status != OSStatus(kAudioHardwareUnknownPropertyError) {
+                stillFailed.append(address)
+            }
         }
-        if failures > 0 {
-            lock.lock()
-            removeFailures += failures
-            lock.unlock()
-        }
-        Unmanaged<CoreAudioSubscriptionToken>.fromOpaque(ptr).release()
+        lock.lock()
+        removeSuccesses += okCount
+        removeFailures += stillFailed.count
+        failedAddresses = stillFailed
+        lock.unlock()
+
+        // Step 3: drain any in-flight callback and remove entry from registry.
+        // Late HAL callbacks referencing this integer ID will safely no-op.
+        registry.removeAndDrain(id: id)
     }
 
     deinit { cancel() }
@@ -314,6 +460,9 @@ final class VolumeObserver {
         let source: AudioSource
         let queue: DispatchQueue
         var previous: VolumeSample?
+        var boundDeviceID: UInt32?
+        var candidateDeviceID: UInt32?
+        var candidateStreak = 0
         var removeSystem: (() -> Void)?
         var removeDevice: (() -> Void)?
         var systemSubHealthy = false
@@ -321,12 +470,11 @@ final class VolumeObserver {
         var boundHadEmptyProps = false
         var change: (() -> Void)?
         var pending = false
-        var pendingExternal = false
         var emptyRetries = 0
-        var internalHandoffs = 0
-        var flapCount = 0
-        var lastBindTime = 0.0
+        var bindTimestamps: [Double] = []
         var recoveryAttempts = 0
+        var systemRecoveryAttempts = 0
+        var isBinding = false
 
         init(source: AudioSource, queue: DispatchQueue) {
             self.source = source
@@ -336,134 +484,155 @@ final class VolumeObserver {
         func start(_ handler: @escaping () -> Void) {
             change = handler
             bindSystem()
-            refresh(external: true)
+            refresh()
         }
 
         private func bindSystem() {
             removeSystem?()
             let sub = source.listenWithStatus(device: nil, queue: queue) { [weak self] in
-                self?.schedule(delay: 50, external: true)
+                self?.schedule(delay: 50)
             }
             removeSystem = sub.cancel
-            systemSubHealthy = (sub.registeredCount != 0 && !sub.hadFailure)
+            systemSubHealthy = (sub.registeredCount > 0 && !sub.hadFailure)
+            if !systemSubHealthy && systemRecoveryAttempts < 3 {
+                systemRecoveryAttempts += 1
+                schedule(delay: 250 << (systemRecoveryAttempts - 1))
+            } else if systemSubHealthy {
+                systemRecoveryAttempts = 0
+            }
         }
 
         func healthCheck() {
             guard change != nil else { return }
-            if !systemSubHealthy { bindSystem() }
+            systemRecoveryAttempts = 0
             recoveryAttempts = 0
-            internalHandoffs = 0
-            schedule(delay: 50, external: true)
+            if !systemSubHealthy { bindSystem() }
+            schedule(delay: 50)
         }
 
-        func schedule(delay: Int = 50, external: Bool = false) {
+        func schedule(delay: Int = 50) {
             guard change != nil else { return }
-            if external { pendingExternal = true }
             guard !pending else { return }
             pending = true
             queue.asyncAfter(deadline: .now() + .milliseconds(delay)) { [weak self] in
                 guard let self = self, self.change != nil else { return }
-                let wasExternal = self.pendingExternal
                 self.pending = false
-                self.pendingExternal = false
-                self.refresh(external: wasExternal)
+                self.refresh()
             }
         }
 
-        private func bindDevice(_ device: UInt32, hasProps: Bool) {
+        private func pruneBindWindow(_ now: Double) {
+            bindTimestamps.removeAll { now - $0 >= 3.0 }
+        }
+
+        private func bindDevice(_ device: UInt32, hasProps: Bool, now: Double) {
+            isBinding = true
             removeDevice?()
             let sub = source.listenWithStatus(device: device, queue: queue) { [weak self] in
-                self?.schedule(delay: 50, external: true)
+                // Ignore synchronous registration-echo callbacks; coalesce async ones.
+                guard let self = self, !self.isBinding else { return }
+                self.schedule(delay: 50)
             }
+            isBinding = false
             removeDevice = sub.cancel
-            deviceSubHealthy = (sub.registeredCount != 0 && !sub.hadFailure)
+            boundDeviceID = device
+            bindTimestamps.append(now)
+            deviceSubHealthy = (sub.registeredCount > 0 && !sub.hadFailure)
             boundHadEmptyProps = !hasProps
-            lastBindTime = ProcessInfo.processInfo.systemUptime
         }
 
-        func refresh(external: Bool) {
+        func refresh() {
+            let now = ProcessInfo.processInfo.systemUptime
+            if !systemSubHealthy && systemRecoveryAttempts < 3 {
+                bindSystem()
+            }
             guard let next = source.sample() else {
                 // Device handoff can briefly return no default output. Keep the
                 // existing subscription until the new ID is known; bound retries.
                 if emptyRetries < 3 {
                     emptyRetries += 1
-                    schedule(delay: 200, external: false)
+                    schedule(delay: 200)
                 }
                 return
             }
             emptyRetries = 0
-            let old = previous
-            let now = ProcessInfo.processInfo.systemUptime
+            pruneBindWindow(now)
 
-            if old?.device != next.device {
-                previous = next
-                recoveryAttempts = 0
-                if !external {
-                    // Device ID changed during an internal post-bind verification read (flapping).
-                    // Cap self-triggered rebinds so alternating IDs cannot loop at 20 Hz.
-                    if internalHandoffs >= 3 {
+            if boundDeviceID != next.device {
+                // Unified time-window bind budget across all triggers (including registration echoes):
+                // at most 4 binds per 3s window; when exceeded, wait for stability or window slot.
+                let overBudget = bindTimestamps.count >= 4
+                if overBudget {
+                    if candidateDeviceID == next.device {
+                        candidateStreak += 1
+                    } else {
+                        candidateDeviceID = next.device
+                        candidateStreak = 1
+                    }
+                    // If the same candidate stays stable for >= 2 consecutive checks and >= 0.4s
+                    // elapsed since last bind, allow fast recovery within < 1s.
+                    let sinceLast = bindTimestamps.last.map { now - $0 } ?? 3.0
+                    if !(candidateStreak >= 2 && sinceLast >= 0.4) {
+                        let waitMs = candidateStreak >= 2 ? 250 : 450
+                        schedule(delay: waitMs)
                         return
                     }
-                    internalHandoffs += 1
-                } else {
-                    internalHandoffs = 0
                 }
-                if now - lastBindTime < 1.0 {
-                    flapCount = min(flapCount + 1, 6)
-                } else {
-                    flapCount = 0
-                }
-                bindDevice(next.device, hasProps: next.hasReadableValues)
-                // Cover the gap between reading and subscribing, with backoff when flapping internally.
-                let followDelay = external ? 50 : min(2000, 100 << min(flapCount, 4))
-                if internalHandoffs < 3 {
-                    schedule(delay: followDelay, external: false)
+                candidateDeviceID = nil
+                candidateStreak = 0
+                recoveryAttempts = 0
+                previous = next
+                bindDevice(next.device, hasProps: next.hasReadableValues, now: now)
+                // Single bounded verification read to cover the sample->listen gap,
+                // or autonomous recovery if initial device subscription failed.
+                if !deviceSubHealthy && next.hasReadableValues && recoveryAttempts < 3 {
+                    recoveryAttempts += 1
+                    schedule(delay: 250)
+                } else if bindTimestamps.count < 4 {
+                    let followDelay = bindTimestamps.count <= 1 ? 50 : min(1600, 100 << min(bindTimestamps.count, 4))
+                    schedule(delay: followDelay)
                 }
                 return
             }
 
-            // Same device ID.
-            internalHandoffs = 0
-            if now - lastBindTime >= 1.5 { flapCount = 0 }
+            // Same bound device ID.
+            candidateDeviceID = nil
+            candidateStreak = 0
+
+            let prev = previous
+            let confirmedChange = prev.map { next.hasConfirmedChange(from: $0) } ?? false
+            // Always update previous with exact current slots (preserving nil for unreadable slots
+            // so 1 -> nil -> 2 rebuilds baseline on recovery without false meow, while continuously
+            // readable sibling slots still report confirmedChange).
+            previous = next
 
             let recoveredProps = boundHadEmptyProps && next.hasReadableValues
-            let needsResubscribe = recoveredProps || (!deviceSubHealthy && external && recoveryAttempts < 3)
-            if needsResubscribe {
+            let needsResubscribe = recoveredProps || (!deviceSubHealthy && next.hasReadableValues && recoveryAttempts < 3)
+            if needsResubscribe && bindTimestamps.count < 4 {
                 recoveryAttempts += 1
-                bindDevice(next.device, hasProps: next.hasReadableValues)
-                previous = next
-                return
+                bindDevice(next.device, hasProps: next.hasReadableValues, now: now)
+                if !deviceSubHealthy && recoveryAttempts < 3 {
+                    schedule(delay: 250 << min(recoveryAttempts - 1, 2))
+                }
+            } else if !deviceSubHealthy && next.hasReadableValues && recoveryAttempts < 3 {
+                recoveryAttempts += 1
+                schedule(delay: 400)
             }
 
-            if let prev = old {
-                // Preserve any previously known slot values if a channel temporarily fails to read,
-                // and only fire change when a slot with a prior known value actually changes.
-                let changed = next.hasConfirmedChange(from: prev)
-                if prev.slots.count == next.slots.count {
-                    var mergedSlots = next.slots
-                    for i in 0..<mergedSlots.count where mergedSlots[i] == nil {
-                        mergedSlots[i] = prev.slots[i]
-                    }
-                    previous = VolumeSample(device: next.device, properties: next.properties, slots: mergedSlots)
-                } else {
-                    previous = next
-                }
-                if changed {
-                    change?()
-                }
-            } else {
-                previous = next
+            if confirmedChange {
+                change?()
             }
         }
 
         func stop() {
             change = nil
             pending = false
-            pendingExternal = false
             removeSystem?()
             removeDevice?()
             removeSystem = nil
             removeDevice = nil
+            boundDeviceID = nil
+            candidateDeviceID = nil
         }
     }
 }
@@ -472,6 +641,7 @@ final class VolumeObserver {
 final class FullscreenGuard {
     var next=0.0, blocked=false, lastPID:pid_t=0
     var lastID: CGDirectDisplayID=0
+    private(set) var lastQueryUnknown=false
     static func covers(_ window:CGRect,_ display:CGRect) -> Bool {
         abs(window.minX-display.minX)<2 && abs(window.minY-display.minY)<2 &&
         abs(window.width-display.width)<3 && abs(window.height-display.height)<3
@@ -479,10 +649,13 @@ final class FullscreenGuard {
     func update(_ screen:NSScreen, now:Double)->Bool{
         guard let id=(screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value else{return false}
         if now<next && id==lastID {return blocked}
-        next=now+2.2;lastID=id;blocked=false
+        next=now+2.2;lastID=id;blocked=false;lastQueryUnknown=false
         guard let app=NSWorkspace.shared.frontmostApplication,app.processIdentifier != getpid(),app.bundleIdentifier != "com.apple.finder" else{return false}
         let display=CGDisplayBounds(id)
-        guard let rows=CGWindowListCopyWindowInfo([.optionOnScreenOnly,.excludeDesktopElements], kCGNullWindowID) as? [[String:Any]] else{return false}
+        guard let rows=CGWindowListCopyWindowInfo([.optionOnScreenOnly,.excludeDesktopElements], kCGNullWindowID) as? [[String:Any]] else{
+            lastQueryUnknown=true
+            return false
+        }
         for row in rows {
             guard (row[kCGWindowOwnerPID as String] as? Int32)==app.processIdentifier,
                   (row[kCGWindowLayer as String] as? Int)==0,
