@@ -2,7 +2,7 @@
 
 让一只小猫跟着你的鼠标跑。点击时它会伸爪，滚动时会打滚，放着不动就会趴下睡觉。支持 **Windows 10/11 x64** 和 **macOS 13+**。
 
-**[下载 Windows 免安装版](https://github.com/Coder-Fiora/mochi-cursor/releases/download/v1.2.1/Mochi-1.2.1-Windows-x64.zip)** · **[下载 Mac 通用版](https://github.com/Coder-Fiora/mochi-cursor/releases/download/v1.1.0/Mochi-1.1.0-Mac-Universal.zip)** · [离线游乐场](https://github.com/Coder-Fiora/mochi-cursor/releases/download/v1.1.0/Playground.html) · [MIT 许可证](LICENSE)
+**[下载 Windows 免安装版](https://github.com/Coder-Fiora/mochi-cursor/releases/download/v1.2.1/Mochi-1.2.1-Windows-x64.zip)** · **[下载 Mac 通用版](https://github.com/Coder-Fiora/mochi-cursor/releases/download/v1.2.2/Mochi-1.2.2-Mac-Universal.zip)** · [离线游乐场](https://github.com/Coder-Fiora/mochi-cursor/releases/download/v1.1.0/Playground.html) · [MIT 许可证](LICENSE)
 
 ![麻薯猫的动作演示](Mochi.gif)
 
@@ -32,6 +32,8 @@
 ## macOS
 
 [Mac 安装说明](安装与使用.txt)
+
+**建议旧版用户更新到 1.2.2**。修复了部分音频驱动重复发送默认输出通知时，音量监听反复注册、CPU 占用升高和应用无响应的问题。更新前请先退出旧版，再替换原来的 Mochi.app。
 
 从 Releases 下载名称以 `Mac-Universal.zip` 结尾的文件。解压，把 `Mochi.app` 拖到「应用程序」后打开。发布包使用本地临时签名，未经过 Apple 公证。
 
@@ -103,6 +105,7 @@
 - `Native/` 使用 AppKit 绘制穿透窗口，Core Audio 读取音量，JavaScriptCore 执行动画，WebKit 打开图鉴。
 - `Assets/*.wav` 由 Sound 生成，经单声道与采样率转换。
 - `node Tests/engine.cjs` 覆盖 4,688 组姿势及 240 种装扮组合、1,200 帧连续桌面输入和动作切换。
+- `swiftc Native/System.swift Tests/VolumeObserverTests.swift -o .build/volume-tests && .build/volume-tests` 模拟音频驱动注册即回调、重复通知、设备切换和停止监听。
 - `Mochi.app/Contents/MacOS/Mochi --verify` 检查本机音频属性、解码和原生渲染。
 - `Mochi.app/Contents/MacOS/Mochi --webtest` 打开独立的 WebKit 测试窗口，检查图鉴和骨骼并退出。
 - `Mochi.app/Contents/MacOS/Mochi --smoke` 短暂显示桌面小猫和红点，检查暂停后浮层撤销。请先退出常驻版。

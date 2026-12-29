@@ -31,7 +31,13 @@ struct VolumeSample: Equatable {
     let device: UInt32
     let properties: [UInt32]
 }
-final class VolumeObserver {
+protocol AudioSource {
+    func sample() -> VolumeSample?
+    // nil selects the system default-output property. Return a cancellation closure.
+    func listen(device: UInt32?, queue: DispatchQueue, notify: @escaping () -> Void) -> () -> Void
+}
+
+struct CoreAudioSource: AudioSource {
     // Read only. Read the virtual main, individual channel volumes and mute,
     // since output devices do not all implement the same controls.
     func read(_ source: UInt32, _ selector: UInt32, _ channel: UInt32 = 0, global: Bool = false) -> UInt32? {
@@ -50,49 +56,128 @@ final class VolumeObserver {
                   read(device,kAudioHardwareServiceDeviceProperty_VirtualMainVolume)].compactMap{$0}
         return VolumeSample(device:device,properties:list)
     }
-    private var value: VolumeSample?
-    private var listeners:[(AudioObjectID,AudioObjectPropertyAddress,AudioObjectPropertyListenerBlock)] = []
-    private var change: (() -> Void)?
-    private var queued = false
-    func watch(_ handler: @escaping () -> Void){
-        change = handler
-        bind()
-    }
-    func stop(){
-        for (dev,var address,callback) in listeners {
-            AudioObjectRemovePropertyListenerBlock(dev,&address,.main,callback)
+    func listen(device: UInt32?, queue: DispatchQueue, notify: @escaping () -> Void) -> () -> Void {
+        let id = device ?? AudioObjectID(kAudioObjectSystemObject)
+        let scope = device == nil ? kAudioObjectPropertyScopeGlobal : kAudioObjectPropertyScopeOutput
+        var addresses = [AudioObjectPropertyAddress]()
+        let callback: AudioObjectPropertyListenerBlock = { _, _ in notify() }
+        func add(_ selector: UInt32, _ element: UInt32 = 0) {
+            var address = AudioObjectPropertyAddress(mSelector: selector, mScope: scope, mElement: element)
+            if AudioObjectHasProperty(id, &address),
+               AudioObjectAddPropertyListenerBlock(id, &address, queue, callback) == noErr {
+                addresses.append(address)
+            }
         }
-        listeners.removeAll()
+        if device == nil {
+            add(kAudioHardwarePropertyDefaultOutputDevice)
+        } else {
+            for channel: UInt32 in [0, 1, 2] { add(kAudioDevicePropertyVolumeScalar, channel) }
+            add(kAudioDevicePropertyMute)
+            add(kAudioHardwareServiceDeviceProperty_VirtualMainVolume)
+        }
+        return {
+            for var address in addresses {
+                AudioObjectRemovePropertyListenerBlock(id, &address, queue, callback)
+            }
+        }
     }
-    private func bind(){
+}
+
+// Only the main queue owns the current session. Never wait for a driver on shutdown.
+final class VolumeObserver {
+    private let source: AudioSource
+    private let queue = DispatchQueue(label: "local.mochi.volume", qos: .utility)
+    private var current: Session?
+
+    init(source: AudioSource = CoreAudioSource()) { self.source = source }
+    func sample() -> VolumeSample? { source.sample() }
+
+    func watch(_ handler: @escaping () -> Void) {
         stop()
-        value = sample()
-        func observe(_ dev:AudioObjectID, _ prop:UInt32, _ el:UInt32 = 0, global:Bool = false) {
-            var a=AudioObjectPropertyAddress(mSelector:prop,mScope:global ? kAudioObjectPropertyScopeGlobal:kAudioObjectPropertyScopeOutput,mElement:el)
-            let block:AudioObjectPropertyListenerBlock = { [weak self] _,_ in
-                guard let s=self else{return}
-                if global {s.bind();return}
-                guard !s.queued else{return}
-                s.queued=true
-                DispatchQueue.main.asyncAfter(deadline:.now()+0.035){[weak s] in
-                    guard let s=s else{return}
-                    s.queued=false
-                    let next=s.sample(),prev=s.value
-                    s.value=next
-                    if let a=next,let b=prev,a.device==b.device,a.properties != b.properties {s.change?()}
+        let session = Session(source: source, queue: queue)
+        current = session
+        queue.async { [weak self] in
+            session.start { [weak self, weak session] in
+                DispatchQueue.main.async { [weak self, weak session] in
+                    guard let session = session, self?.current === session else { return }
+                    handler()
                 }
             }
-            if AudioObjectHasProperty(dev,&a) && AudioObjectAddPropertyListenerBlock(dev,&a,.main,block)==noErr {
-                listeners.append((dev,a,block))
+        }
+    }
+
+    func stop() {
+        guard let session = current else { return }
+        current = nil
+        queue.async { session.stop() }
+    }
+    deinit { stop() }
+
+    // All state below is confined to the audio queue. Drivers may notify immediately
+    // during registration. A notification only requests a later sample, never a rebind.
+    private final class Session {
+        let source: AudioSource
+        let queue: DispatchQueue
+        var previous: VolumeSample?
+        var removeSystem: (() -> Void)?
+        var removeDevice: (() -> Void)?
+        var change: (() -> Void)?
+        var pending = false
+        var retries = 0
+
+        init(source: AudioSource, queue: DispatchQueue) {
+            self.source = source
+            self.queue = queue
+        }
+
+        func start(_ handler: @escaping () -> Void) {
+            change = handler
+            removeSystem = source.listen(device: nil, queue: queue) { [weak self] in self?.schedule() }
+            refresh()
+        }
+
+        func schedule(delay: Int = 50) {
+            guard change != nil, !pending else { return }
+            pending = true
+            queue.asyncAfter(deadline: .now() + .milliseconds(delay)) { [weak self] in
+                guard let self = self, self.change != nil else { return }
+                self.pending = false
+                self.refresh()
             }
         }
-        observe(AudioObjectID(kAudioObjectSystemObject),kAudioHardwarePropertyDefaultOutputDevice,global:true)
-        guard let dev=value?.device else{return}
-        for channel:UInt32 in [0,1,2]{observe(dev,kAudioDevicePropertyVolumeScalar,channel)}
-        observe(dev,kAudioDevicePropertyMute)
-        observe(dev,kAudioHardwareServiceDeviceProperty_VirtualMainVolume)
+
+        func refresh() {
+            guard let next = source.sample() else {
+                // Device handoff can briefly return no default output. Keep the
+                // existing subscription until the new ID is known; bound retries.
+                if retries < 3 {
+                    retries += 1
+                    schedule(delay: 200)
+                }
+                return
+            }
+            retries = 0
+            let old = previous
+            previous = next
+            if old?.device != next.device {
+                removeDevice?()
+                removeDevice = source.listen(device: next.device, queue: queue) { [weak self] in
+                    self?.schedule()
+                }
+                schedule() // cover the gap between reading and subscribing
+            } else if old?.properties != next.properties {
+                change?()
+            }
+        }
+
+        func stop() {
+            change = nil
+            removeSystem?()
+            removeDevice?()
+            removeSystem = nil
+            removeDevice = nil
+        }
     }
-    deinit{stop()}
 }
 
 // Only compare front app bounds. No screenshots, titles or window contents are read.
