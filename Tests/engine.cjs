@@ -110,3 +110,33 @@ for(const key of ['walk','run','purr','roll'])for(let j=0;j<120;j++){
  }
 }
 console.log('PASS 480 red panda tail frames across walk, run, turn and roll')
+
+// P2-01 regression: screen-edge bounding box keeps solid strokes inside screen bounds for long-tailed pets.
+for(const coat of [13,12,0]){
+ resetPlayer()
+ for(let i=0;i<120;i++){
+  const x=1439,y=450+300*Math.cos(i/30*4.5)
+  const a=nativeFrame(10+i/30,x,y,0,0,0,false,25,142,coat,x,y,1440-x,900-y,-1,false,[0,0,0,0,100,50,1])
+  for(let k=6;k<a.length;k+=4+a[k+3]){
+   if(a[k+1]<=.5||a[k+3]!==6||a[k+2]<4||a[k]===0xfffdf7)continue
+   for(const j of [k+5,k+8]){
+    const px=x+a[0]+a[j]*142/96
+    assert.ok(px+a[k+2]/2*142/96<=1441,'P2-01 right-edge clip coat='+coat)
+   }
+  }
+ }
+}
+// P2-04 regression: simultaneous volume + click/wheel preserves paw/roll and emits sound once; chord 1->3->1 returns to left immediately.
+{
+ const p=new Player(); sample(p,0)
+ const r1=sample(p,.05,100,0,1,0,true)
+ assert.equal(r1.key,'left'); assert.ok(r1.sound)
+ const p2=new Player(); sample(p2,0)
+ const r2=sample(p2,.05,100,0,0,1,true)
+ assert.equal(r2.key,'roll'); assert.ok(r2.sound)
+ const p3=new Player();
+ assert.equal(sample(p3,1,100,1,1).key,'left')
+ assert.equal(sample(p3,1.1,100,3,2).key,'both')
+ assert.equal(sample(p3,1.2,100,1,0).key,'left')
+}
+console.log('PASS P2-01 edge clamping and P2-04 same-frame input & chord release')

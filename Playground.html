@@ -465,7 +465,8 @@ function draw(key,t,yaw=-.78,coat=0,bones=false,sign=1,transition=null,motion=nu
  bone(B,C,H);
  part((B[2]+C[2])/2,buf=>{
     limb(buf,B,C,ham?17:14.35,fur);sphere(buf,B,ham?19:16.2,fur,ham?17:15.25);sphere(buf,C,ham?17:14.9,fur,14.3);
-    if((ham||coat===9||panda)&&cy>0)dot(buf,[C[0],C[1]+4],12,panda?dark:muzzle,10);
+    const chestAlpha=sm(-.08,.14,cy);
+    if((ham||coat===9||panda)&&chestAlpha>0)add(buf,panda?dark:muzzle,0,ellipse([C[0],C[1]+4],12,10),chestAlpha);
     if(pattern===3||pattern===4){
        dot(buf,B,11,patch,10.5);
        dot(buf,lerp(B,C,.61),8.1,pattern===4?0xf19741:patch,9.1);
@@ -576,32 +577,39 @@ function draw(key,t,yaw=-.78,coat=0,bones=false,sign=1,transition=null,motion=nu
       }
     }
     if(bunny)floppyEars(false);
-    if(coat>=8 && face>-.05){
+    const markAlpha=coat>=8?sm(-.14,.08,face):0;
+    if(markAlpha>0){
       const mx=fx*1.18,my=fy+3;
-      if(coat===9) add(buf,muzzle,0,[0,...F(mx-5,my),1,...F(fx*.5,-15),1,...F(mx+5,my),3]);
+      const mdot=(p,r,c,ry=r,a=markAlpha)=>add(buf,c,0,ellipse(p,r,ry),a);
+      const mstroke=(c,w,a,...pts)=>add(buf,c,w,line(...pts),a);
+      if(coat===9) add(buf,muzzle,0,[0,...F(mx-5,my),1,...F(fx*.5,-15),1,...F(mx+5,my),3],markAlpha);
       for(const s of [-1,1]){
         const vis=cos(gaze+s*.455);
-        if(vis<.02)continue;
+        const sideAlpha=markAlpha*sm(0,.16,vis);
+        if(sideAlpha<=0)continue;
         const ex=17.3*sin(gaze+s*.455);
-        if(fox&&vis>.30){
-          const edge=mx+(s*20-mx)*min(1,vis*1.5),base=mx+(edge-mx)*.48;
-          add(buf,muzzle,0,[0,...F(base,my+5),2,...F(edge,my+6),...F(edge,fy),...F(edge,-1),
-            2,...F(edge,fy+5),...F(base,fy+1),...F(mx,my),3]);
+        if(fox){
+          const foxAlpha=markAlpha*sm(.22,.40,vis);
+          if(foxAlpha>0){
+            const edge=mx+(s*20-mx)*min(1,vis*1.5),base=mx+(edge-mx)*.48;
+            add(buf,muzzle,0,[0,...F(base,my+5),2,...F(edge,my+6),...F(edge,fy),...F(edge,-1),
+              2,...F(edge,fy+5),...F(base,fy+1),...F(mx,my),3],foxAlpha);
+          }
         }
         if(ham||fox||panda||dog){
           const cx=clamp(mx+s*(dog?6:9)*vis,-14,14);
-          dot(buf,F(cx,my+1),min(19-abs(cx),dog?9:10),muzzle,ham?8:6.5);
+          mdot(F(cx,my+1),min(19-abs(cx),dog?9:10),muzzle,ham?8:6.5,sideAlpha);
         }
         if(panda){
-          dot(buf,F(ex,fy-1.2),6.5*vis,0x622d25,6.5);
-          dot(buf,F(ex*.91,fy-8),3.4*vis,muzzle,2.1);
-          stroke(buf,muzzle,2.8,F(ex+s*4,fy+.5),F(ex+s*6,fy+4));
+          mdot(F(ex,fy-1.2),6.5*vis,0x622d25,6.5,sideAlpha);
+          mdot(F(ex*.91,fy-8),3.4*vis,muzzle,2.1,sideAlpha);
+          mstroke(muzzle,2.8,sideAlpha,F(ex+s*4,fy+.5),F(ex+s*6,fy+4));
         }
-        if(coat===8)dot(buf,F(ex*.88,fy-9),2.8*vis,muzzle,1.7);
-        if(ham)dot(buf,F(s*14+sx*2,fy+3),3.8,0xffb3a0,2.1);
+        if(coat===8)mdot(F(ex*.88,fy-9),2.8*vis,muzzle,1.7,sideAlpha);
+        if(ham)mdot(F(s*14+sx*2,fy+3),3.8,0xffb3a0,2.1,sideAlpha);
       }
-      dot(buf,F(mx,my+1.5),min(20-abs(mx),ham?9:7),muzzle,5.6);
-      if(ham&&look<1)for(const s of [-1,1])stroke(buf,cream,1.8,F(mx+s,fy+4),F(mx+s,fy+7));
+      mdot(F(mx,my+1.5),min(20-abs(mx),ham?9:7),muzzle,5.6,markAlpha);
+      if(ham&&look<1)for(const s of [-1,1])mstroke(cream,1.8,markAlpha,F(mx+s,fy+4),F(mx+s,fy+7));
     }
     if(charm===2){
       let star=[];
@@ -729,8 +737,10 @@ class Player{
    if(moving||click||wheel||volume){this.idleNext=6+Math.random()*2}
    if(moving&&isTrick(before)&&!this.forced)this.end=now;
    this.speed=mix(this.speed,len/dt*sensitivity,1-Math.exp(-dt*15));
-   let down=click|(buttons&~this.press);
-   const released=this.press&&!buttons;
+   const prevPress=this.press;
+   let down=click|(buttons&~prevPress);
+   const released=prevPress&&!buttons;
+   const partialRelease=(prevPress&~buttons)!==0&&buttons!==0;
    this.press=buttons;
    if(moving||down||wheel||volume||buttons)this.rest=now;
    if(released&&['left','right','both'].includes(before)){
@@ -764,21 +774,28 @@ class Player{
    this.tailLag=clamp(this.tailLag*Math.exp(-dt*5.6)+delta(previousYaw,this.yaw)*.69,-1.35,1.35);
    if(down||volume||abs(this.tailLag)>.95)this.earTime=now;
    let playSound=false;
+   const wantVolume=volume&&now-this.volumeAt>.27;
    let asleep=['lie','sleep'].includes(before);
    if(manual>=0&&clips[manual]){
       let k=clips[manual].key;
       this.play(k,now);this.rest=now;this.aim=this.yaw=-.72;
       playSound=k==='meow';this.forced=true;
-   }else if(volume&&now-this.volumeAt>.27){
-      this.volumeAt=now;this.play('meow',now);this.aim=sin(this.aim)<0?-.62:.62;playSound=true;this.forced=false;
    }else if(down){
       let mask=buttons|down;
       this.play(mask&4||(mask&3)===3?'both':mask&1?'left':'right',now);
       this.forced=false;
+      if(wantVolume){this.volumeAt=now;playSound=true;}
    }else if(wheel){
       if(this.key!=='roll'||now>=this.end)this.play('roll',now,.64,Math.sign(wheel));
       else if(this.end-now<.15)this.end=this.start+.64*(++this.cycles);
       this.forced=false;
+      if(wantVolume){this.volumeAt=now;playSound=true;}
+   }else if(partialRelease&&!this.drag&&['left','right','both'].includes(before)){
+      this.play(buttons&4||(buttons&3)===3?'both':buttons&1?'left':'right',now);
+      this.forced=false;
+      if(wantVolume){this.volumeAt=now;playSound=true;}
+   }else if(wantVolume&&!this.drag){
+      this.volumeAt=now;this.play('meow',now);this.aim=sin(this.aim)<0?-.62:.62;playSound=true;this.forced=false;
    }else if(!buttons&&this.turns.length>=3&&power>=290&&now>=this.cool&&this.key!=='dizzy'){
       this.play('dizzy',now);this.cool=now+3.7;this.turns=[];this.forced=false;
    }else if(!buttons&&this.turns.length>=3&&power>=36&&now>=this.cool&&this.key!=='purr'&&this.key!=='dizzy'){
@@ -787,6 +804,7 @@ class Player{
    else if(this.drag&&!this.forced&&this.key!=='meow'){
       if(this.key!=='stretch')this.play('stretch',now,.1);
       this.end=now+.09;
+      if(wantVolume){this.volumeAt=now;playSound=true;}
    }else if(now>=this.end){
       this.forced=false;
       let rest=now-this.rest,k='idle';
@@ -851,6 +869,38 @@ function yarn(angle){
  }
  return cmd;
 }
+function solidBounds(commands){
+ let minX=0,maxX=0,minY=0,maxY=0,found=false;
+ const expand=(x,y,pad)=>{
+   if(!found){minX=x-pad;maxX=x+pad;minY=y-pad;maxY=y+pad;found=true;return;}
+   if(x-pad<minX)minX=x-pad;
+   if(x+pad>maxX)maxX=x+pad;
+   if(y-pad<minY)minY=y-pad;
+   if(y+pad>maxY)maxY=y+pad;
+ };
+ for(let i=0;i<commands.length;){
+   const alpha=commands[i+1],w=commands[i+2],end=i+4+commands[i+3];
+   i+=4;
+   if(alpha<=.5){i=end;continue;}
+   const pad=w*.5;
+   while(i<end){
+     const op=commands[i++];
+     if(op===3)continue;
+     if(op===2){
+       expand(commands[i],commands[i+1],pad);
+       expand(commands[i+2],commands[i+3],pad);
+       expand(commands[i+4],commands[i+5],pad);
+       i+=6;
+     }else if(op===4){
+       const x=commands[i++],y=commands[i++],rx=commands[i++],ry=commands[i++];
+       expand(x-rx,y-ry,pad);expand(x+rx,y+ry,pad);
+     }else{
+       expand(commands[i++],commands[i++],pad);
+     }
+   }
+ }
+ return found?[minX,maxX,minY,maxY]:[-48,48,-48,45];
+}
 let live=new Player();
 // Return a packed command buffer. The cursor hotspot is always (0,0), independent of tracking.
 function nativeFrame(now,x,y,buttons,down,scroll,volume,nap,size,coat,left,top,right,bottom,manual,system,options){
@@ -861,9 +911,15 @@ function nativeFrame(now,x,y,buttons,down,scroll,volume,nap,size,coat,left,top,r
  let tx=-sin(s.yaw)*reach,ty=-cos(s.yaw)*reach*.68+size*.115;
  let q=1-Math.exp(-step*(11+.06*style.sensitivity));
  live.offX=mix(live.offX??tx,tx,q);live.offY=mix(live.offY??ty,ty,q);
- const ox=clamp(live.offX,-left+size*.50,right-size*.50);
- const oy=clamp(live.offY,-top+size*.50,bottom-size*.47);
  let data=draw(s.key,s.t,s.yaw,coat,false,s.sign,s.transition,s.motion);
+ const [bMinX,bMaxX,bMinY,bMaxY]=solidBounds(data);
+ const sc=size/96;
+ const padL=max(size*.50,-bMinX*sc+1.5),padR=max(size*.50,bMaxX*sc+1.5);
+ const padT=max(size*.50,-bMinY*sc+1.5),padB=max(size*.47,bMaxY*sc+1.5);
+ const minOx=-left+padL,maxOx=right-padR;
+ const minOy=-top+padT,maxOy=bottom-padB;
+ const ox=minOx<=maxOx?clamp(live.offX,minOx,maxOx):(minOx+maxOx)*.5;
+ const oy=minOy<=maxOy?clamp(live.offY,minOy,maxOy):(minOy+maxOy)*.5;
  let toy=s.drag?yarn(live.travel/36):[];
  let slow=(!s.motion&&!s.transition&&!s.moving&&!buttons&&['idle','sit','sleep'].includes(s.key));
  const packed=new Float64Array(6+data.length+toy.length);
