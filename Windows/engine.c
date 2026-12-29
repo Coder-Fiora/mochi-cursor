@@ -48,6 +48,7 @@ void mochi_reset(Engine *e) {
 }
 
 int mochi_frame(Engine *e, const double input[23], double *out, size_t capacity) {
+    if (!e || !e->ctx || !out || capacity < 7) return 0;
     JSContext *ctx = e->ctx;
     JSValue args[17];
     for (int i=0; i<16; ++i) args[i] = JS_NewFloat64(ctx,input[i]);

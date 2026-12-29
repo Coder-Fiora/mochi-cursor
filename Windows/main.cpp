@@ -33,27 +33,32 @@ class Desktop {
     MONITORINFO info{sizeof(info)};
     POINT last{};
     double logicalX=0,logicalY=0;
-    bool hasLogical=false;
+    bool hasLogical=false,displayResetPending=false;
     float scale=1;
-    int lastAction=-1,renderFailures=0;
-    bool paused=false,locked=false,suspended=false,menuOpen=false,shown=false;
+    int lastAction=-1,renderFailures=0,trayRetries=0;
+    bool paused=false,locked=false,suspended=false,menuOpen=false,shown=false,hiddenState=true;
     bool useDot=false,hotkey=false,queued=false,blocked=false,registered=false,saveWarned=false;
+    bool timerFailed=false,wtsRegistered=false;
     double nextDraw=0,nextMove=0,lastDraw=0,nextCheck=0,lastMove=0,lastSound=-1;
     int timerPeriod=0;
     void rate(int ms) {
-        if(timerPeriod==ms)return;
+        if(timerPeriod==ms && (!ms || !timerFailed))return;
         if(timerPeriod)KillTimer(host,1);
         timerPeriod=ms;
-        if(ms && !SetTimer(host,1,ms,nullptr))timerPeriod=0;
+        timerFailed=false;
+        if(ms && !SetTimer(host,1,ms,nullptr)){timerPeriod=0;timerFailed=true;}
     }
     bool inactive()const {return paused||locked||suspended||menuOpen;}
     void hide() {
         if(shown)ShowWindow(overlay,SW_HIDE);
-        dot.stop();canvas.clearCycle();painter.reset();
+        if(!hiddenState || shown) {
+            dot.stop(0);canvas.clearCycle();painter.reset();
+            speaker.setPaused(true);
+            hiddenState=true;
+        }
         shown=false;hasLogical=false;lastAction=-1;
         input.down=input.buttons=input.wheel=0;
-        input.volume=false;
-        speaker.reset();
+        input.volume=false;input.manual=-1;
     }
     void updateTray(bool create=false) {
         wcscpy_s(tray.szTip,paused?L"麻薯猫 · 已暂停 · 左键继续，右键设置":L"麻薯猫 · 左键暂停，右键设置");
@@ -92,14 +97,21 @@ class Desktop {
                 L"Mochi Cursor · MIT · 含 QuickJS-ng，详见 LICENSE.txt。",
                 L"麻薯猫 1.3.2",MB_OK|MB_ICONINFORMATION);
         }
-        if(id>=Demo && id<Demo+20){paused=false;input.manual=id-Demo;}
+        int pendingDemo=-1;
+        if(id>=Demo && id<Demo+20){paused=false;pendingDemo=id-Demo;}
         if(id>=Sound&&id<=Fullscreen) settings.options[10+id-Sound].value^=1;
         if(id>=Choice&&id<Choice+10*choiceStride) {
             int n=(id-Choice)/choiceStride,v=(id-Choice)%choiceStride;
             if(!(n==9 && settings.get(0)>=8) && v<int(settings.options[n].labels.size()))settings.options[n].value=v;
             if(n==9)sound(false);
         }
-        if(id==Pause && !paused)renderFailures=0;
+        if((id==Pause || pendingDemo>=0) && !paused) {
+            renderFailures=0;
+            if(!painter.ready() && !painter.init()) {
+                paused=true;
+                warn(L"动画引擎不可用，保持暂停状态。");
+            }
+        }
         if(previousCoat!=settings.get(0)||!settings.enabled(Sound))PlaySoundW(nullptr,nullptr,0);
         if(id==Reset || id>=Choice || (id>=Sound&&id<=Fullscreen)) {
             if(!settings.save() && !saveWarned) {
@@ -107,6 +119,7 @@ class Desktop {
                 warn(L"无法将偏好写入注册表，当前设置仅在本次运行有效。");
             }
         }
+        if(!paused && pendingDemo>=0)input.manual=pendingDemo;
         sync();
     }
     void showMenu() {
@@ -126,8 +139,9 @@ class Desktop {
         if(GetRawInputData(handle,RID_INPUT,&raw,&bytes,sizeof(RAWINPUTHEADER))==UINT(-1)
             || raw.header.dwType!=RIM_TYPEMOUSE || !rawButtons(input,raw.data.mouse))return;
         // Mouse reports may arrive at thousands of Hz. Coalesce until the next UI update.
+        bool idleWake=(timerFailed || timerPeriod==0 || timerPeriod>=100);
         bool urgentWheel=input.wheel!=0 && lastAction!=15;
-        if(!queued && (timerPeriod>20 || input.down || urgentWheel)) {
+        if(!queued && (idleWake || input.down || urgentWheel)) {
             queued=PostMessageW(host,redrawMessage,0,0)!=FALSE;
         }
     }
@@ -141,7 +155,10 @@ class Desktop {
         HMONITOR screen=MonitorFromPoint(pos,MONITOR_DEFAULTTONEAREST);
         if(screen!=monitor) {
             if(!GetMonitorInfoW(screen,&info)){hide();rate(220);return;}
+            bool jump=displayResetPending || (hasLogical && (std::abs(pos.x-last.x)>800 || std::abs(pos.y-last.y)>800));
             monitor=screen;scale=monitorScale(screen);canvas.clearCycle();
+            displayResetPending=false;
+            if(jump){hasLogical=false;painter.reset();}
             nextDraw=nextCheck=0;
         }
         if(now>=nextCheck) {
@@ -149,6 +166,16 @@ class Desktop {
             nextCheck=now+0.35;
         }
         if(blocked){hide();rate(250);return;}
+        if(hiddenState) {
+            hiddenState=false;
+            speaker.setPaused(false);
+        }
+        if(shown && useDot && !dot.isAlive()) {
+            dot.stop(0);
+            SystemParametersInfoW(SPI_SETCURSORS,0,nullptr,0);
+            useDot=false;
+        }
+        bool wasActive=(now-lastMove<0.14);
         bool moved=!shown||pos.x!=last.x||pos.y!=last.y;
         if(moved)lastMove=now;
         if(!hasLogical) {
@@ -171,16 +198,12 @@ class Desktop {
         if(active)rate(eco?22:15);
         bool discrete=changed||input.down||(input.wheel!=0 && lastAction!=15)||input.volume||input.manual>=0;
         if(moved||buttons||discrete)canvas.clearCycle();
-        bool isMotion=(lastAction==1 || lastAction==2 || lastAction==13 || lastAction==15);
-        bool wake=moved && !isMotion;
+        bool wake=moved && !wasActive;
         auto& r=info.rcMonitor;
-        int edgeMargin=int(std::ceil(input.size*1.15f*scale));
-        bool nearEdge=(pos.x-r.left<edgeMargin)||(r.right-pos.x<edgeMargin)||
-                      (pos.y-r.top<edgeMargin)||(r.bottom-pos.y<edgeMargin);
-        if(shown && !discrete && !nearEdge && (now<nextDraw || now-lastDraw<0.009) && !wake) {
+        if(shown && !discrete && (now<nextDraw || now-lastDraw<0.009) && !wake) {
             if(moved && now>=nextMove) {
                 canvas.move(overlay,pos);
-                nextMove=now+(eco?0.020:0.008);
+                nextMove=now+(eco?0.022:0.008);
             }
             return;
         }
@@ -192,13 +215,12 @@ class Desktop {
         input.x=logicalX;input.y=logicalY;
         input.left=(pos.x-r.left)/scale;input.top=(pos.y-r.top)/scale;
         input.right=(r.right-pos.x)/scale;input.bottom=(r.bottom-pos.y)/scale;
-        bool ok=painter.sample(input)&&canvas.display(overlay,painter,input,pos,scale);
-        if(!ok && renderFailures<1) {
+        bool sampled=painter.sample(input);
+        if(!sampled && renderFailures<1) {
             renderFailures++;
-            if(painter.init()) {
-                ok=painter.sample(input)&&canvas.display(overlay,painter,input,pos,scale);
-            }
+            if(painter.init())sampled=painter.sample(input);
         }
+        bool ok=sampled && canvas.display(overlay,painter,input,pos,scale);
         if(!ok) {
             hide();paused=true;rate(0);updateTray();
             warn(L"绘制小猫失败，已暂停。请重新打开 Mochi。");
@@ -213,9 +235,6 @@ class Desktop {
                 useDot=false;
                 warn(L"红点模式不可用，保留系统箭头。");
             }
-        } else if(useDot && !dot.isAlive()) {
-            dot.stop(0);
-            useDot=false;
         }
         int id=painter.action();
         if(painter.sound())sound(false);
@@ -224,9 +243,9 @@ class Desktop {
         input.down=input.wheel=0;input.volume=false;input.manual=-1;
         bool asleep=painter.quiet()==2 && !active;
         if(asleep)canvas.capture(eco);else canvas.clearCycle();
-        int interval=active?(eco?46:28):asleep?(eco?450:300):
+        int interval=active?(eco?50:30):asleep?(eco?450:300):
             painter.quiet()?(eco?230:150):id>=16?(eco?85:60):(eco?55:32);
-        lastDraw=now;nextDraw=now+interval*0.00095;nextMove=now+(eco?0.020:0.008);
+        lastDraw=now;nextDraw=now+interval*0.00096;nextMove=now+(eco?0.022:0.008);
         if(!active)rate(asleep?150:std::min(interval,160));
     }
     static LRESULT CALLBACK dispatch(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
@@ -239,12 +258,24 @@ class Desktop {
         return DefWindowProcW(w,msg,wp,lp);
     }
     LRESULT handle(UINT msg,WPARAM wp,LPARAM lp) {
-        if(taskbarCreated && msg==taskbarCreated){updateTray(true);return 0;}
+        if(taskbarCreated && msg==taskbarCreated){
+            trayRetries=0;
+            updateTray(true);
+            if(!registered)SetTimer(host,2,1000,nullptr);
+            return 0;
+        }
         switch(msg) {
         case WM_INPUT:onMouse(HRAWINPUT(lp));break;
-        case WM_TIMER:if(wp==1)tick();return 0;
+        case WM_TIMER:
+            if(wp==1)tick();
+            if(wp==2) {
+                updateTray(true);
+                if(registered || ++trayRetries>=5)KillTimer(host,2);
+            }
+            return 0;
         case redrawMessage:queued=false;tick();return 0;
-        case WM_DISPLAYCHANGE:case WM_DPICHANGED:monitor=nullptr;nextCheck=0;return 0;
+        case WM_DISPLAYCHANGE:displayResetPending=true;monitor=nullptr;nextCheck=0;return 0;
+        case WM_DPICHANGED:monitor=nullptr;nextCheck=0;return 0;
         case WM_HOTKEY:if(wp==1&&!menuOpen)command(Pause);return 0;
         case trayMessage:
             if(lp==WM_LBUTTONUP && !menuOpen)command(Pause);
@@ -262,9 +293,9 @@ class Desktop {
         case WM_QUERYENDSESSION:hide();return TRUE;
         case WM_ENDSESSION:if(!wp)sync();return 0;
         case WM_DESTROY:
-            rate(0);hide();speaker.stop();
+            KillTimer(host,2);rate(0);hide();speaker.stop();
             Shell_NotifyIconW(NIM_DELETE,&tray);
-            WTSUnRegisterSessionNotification(host);
+            if(wtsRegistered)WTSUnRegisterSessionNotification(host);
             if(hotkey)UnregisterHotKey(host,1);
             DestroyWindow(overlay);overlay=nullptr;
             PlaySoundW(nullptr,nullptr,0);
@@ -293,7 +324,7 @@ public:
         if(!RegisterRawInputDevices(&mouse,1,sizeof(mouse))) {
             warn(L"无法接收鼠标滚轮事件，其他跟随和按键仍可使用。");
         }
-        WTSRegisterSessionNotification(host,NOTIFY_FOR_THIS_SESSION);
+        wtsRegistered=WTSRegisterSessionNotification(host,NOTIFY_FOR_THIS_SESSION)!=FALSE;
         hotkey=RegisterHotKey(host,1,MOD_CONTROL|MOD_ALT|MOD_SHIFT|MOD_NOREPEAT,'M')!=FALSE;
         sync();
         if(!startup) {

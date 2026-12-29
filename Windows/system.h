@@ -8,13 +8,20 @@
 #include <dwmapi.h>
 
 namespace mochi {
-// Read the default output only on a dedicated MTA worker thread so COM/MMDevice
-// calls never block the UI thread. No microphone, mixer writes or media key interception.
+// Read the default output only on a dedicated MTA worker thread owning shared state
+// via std::shared_ptr so COM/MMDevice calls never block UI or UAF on timeout exit.
 class Speaker {
+    struct SharedState {
+        HANDLE stopEvent=nullptr;
+        std::atomic<bool> stopRequested{false};
+        std::atomic<bool> paused{false};
+        std::atomic<uint64_t> generation{1};
+        std::atomic<uint64_t> changedGen{0};
+        SharedState() { stopEvent=CreateEventW(nullptr,TRUE,FALSE,nullptr); }
+        ~SharedState() { if(stopEvent){CloseHandle(stopEvent);stopEvent=nullptr;} }
+    };
     HANDLE worker=nullptr;
-    HANDLE stopEvent=nullptr;
-    std::atomic<bool> changedFlag{false};
-    std::atomic<uint64_t> generation{1};
+    std::shared_ptr<SharedState> state;
 
     struct WorkerState {
         IMMDeviceEnumerator *devices=nullptr;
@@ -67,14 +74,25 @@ class Speaker {
     };
 
     static DWORD WINAPI threadProc(LPVOID param) {
-        auto *self=static_cast<Speaker*>(param);
+        std::unique_ptr<std::shared_ptr<SharedState>> holder(static_cast<std::shared_ptr<SharedState>*>(param));
+        auto shared=*holder;
+        holder.reset();
+        if(!shared || !shared->stopEvent)return 0;
         HRESULT com=CoInitializeEx(nullptr,COINIT_MULTITHREADED);
+        if(FAILED(com) && com!=RPC_E_CHANGED_MODE)return 0;
         WorkerState st;
-        uint64_t seenGen=self->generation.load(std::memory_order_acquire);
+        uint64_t seenGen=shared->generation.load(std::memory_order_acquire);
         for(;;) {
-            DWORD waitMs=st.endpoint?120:std::min<DWORD>(4000,DWORD(1000<<(std::min(st.offlineStreak,2))));
-            if(WaitForSingleObject(self->stopEvent,waitMs)==WAIT_OBJECT_0)break;
-            uint64_t gen=self->generation.load(std::memory_order_acquire);
+            bool isPaused=shared->paused.load(std::memory_order_acquire);
+            DWORD waitMs=isPaused?400:(st.endpoint?120:std::min<DWORD>(4000,DWORD(1000<<(std::min(st.offlineStreak,2)))));
+            DWORD wr=WaitForSingleObject(shared->stopEvent,waitMs);
+            if(wr==WAIT_OBJECT_0 || wr!=WAIT_TIMEOUT)break;
+            if(shared->stopRequested.load(std::memory_order_acquire))break;
+            if(shared->paused.load(std::memory_order_acquire)) {
+                st.valid=false;
+                continue;
+            }
+            uint64_t gen=shared->generation.load(std::memory_order_acquire);
             if(gen!=seenGen) {
                 seenGen=gen;
                 st.valid=false;
@@ -83,6 +101,11 @@ class Speaker {
             }
             ULONGLONG now=GetTickCount64();
             if(now>=st.nextDevice)st.bind(now);
+            if(shared->stopRequested.load(std::memory_order_acquire))break;
+            if(shared->paused.load(std::memory_order_acquire)||shared->generation.load(std::memory_order_acquire)!=gen) {
+                st.valid=false;
+                continue;
+            }
             if(!st.endpoint)continue;
             float level=0;BOOL muted=FALSE;
             if(FAILED(st.endpoint->GetMasterVolumeLevelScalar(&level))||FAILED(st.endpoint->GetMute(&muted))) {
@@ -90,9 +113,14 @@ class Speaker {
                 st.nextDevice=now+1000;
                 continue;
             }
+            if(shared->stopRequested.load(std::memory_order_acquire))break;
+            if(shared->paused.load(std::memory_order_acquire)||shared->generation.load(std::memory_order_acquire)!=gen) {
+                st.valid=false;
+                continue;
+            }
             bool changed=st.valid && (std::abs(level-st.scalar)>0.0001f||st.mute!=muted);
             st.valid=true;st.mute=muted;st.scalar=level;
-            if(changed)self->changedFlag.store(true,std::memory_order_release);
+            if(changed)shared->changedGen.store(gen,std::memory_order_release);
         }
         st.releaseAll();
         if(SUCCEEDED(com))CoUninitialize();
@@ -103,28 +131,41 @@ public:
     ~Speaker(){stop();}
     void start() {
         if(worker)return;
-        stopEvent=CreateEventW(nullptr,TRUE,FALSE,nullptr);
-        if(!stopEvent)return;
-        worker=CreateThread(nullptr,0,threadProc,this,0,nullptr);
-        if(!worker){CloseHandle(stopEvent);stopEvent=nullptr;}
+        auto next=std::make_shared<SharedState>();
+        if(!next->stopEvent)return;
+        auto *arg=new std::shared_ptr<SharedState>(next);
+        worker=CreateThread(nullptr,0,threadProc,arg,0,nullptr);
+        if(!worker){delete arg;return;}
+        state=std::move(next);
     }
     void stop() {
-        if(stopEvent)SetEvent(stopEvent);
+        if(state) {
+            state->stopRequested.store(true,std::memory_order_release);
+            if(state->stopEvent)SetEvent(state->stopEvent);
+        }
         if(worker) {
             WaitForSingleObject(worker,1500);
             CloseHandle(worker);
             worker=nullptr;
         }
-        if(stopEvent){CloseHandle(stopEvent);stopEvent=nullptr;}
-        changedFlag.store(false,std::memory_order_release);
+        state.reset();
+    }
+    void setPaused(bool p) {
+        if(!state)return;
+        state->paused.store(p,std::memory_order_release);
+        state->changedGen.store(0,std::memory_order_release);
+        state->generation.fetch_add(1,std::memory_order_acq_rel);
     }
     void reset() {
-        changedFlag.store(false,std::memory_order_release);
-        generation.fetch_add(1,std::memory_order_acq_rel);
+        if(!state)return;
+        state->changedGen.store(0,std::memory_order_release);
+        state->generation.fetch_add(1,std::memory_order_acq_rel);
     }
     bool poll(ULONGLONG) {
         if(!worker)start();
-        return changedFlag.exchange(false,std::memory_order_acq_rel);
+        if(!state || state->paused.load(std::memory_order_acquire))return false;
+        uint64_t cur=state->generation.load(std::memory_order_acquire);
+        return state->changedGen.exchange(0,std::memory_order_acq_rel)==cur;
     }
 };
 
@@ -211,7 +252,8 @@ public:
     bool isAlive() const {
         return process && WaitForSingleObject(process,0)==WAIT_TIMEOUT;
     }
-    void stop(DWORD waitMs=250) {
+    void stop(DWORD waitMs=0) {
+        reapClosing(0);
         if(writer){CloseHandle(writer);writer=nullptr;}
         if(process) {
             if(WaitForSingleObject(process,waitMs)==WAIT_OBJECT_0) {

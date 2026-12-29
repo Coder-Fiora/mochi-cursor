@@ -42,14 +42,22 @@ class Painter {
         Pen pen(Color(0,0,0),1.f);
         pen.SetLineCap(LineCapRound,LineCapRound,DashCapRound);
         pen.SetLineJoin(LineJoinRound);
+        auto exactInt=[](double v,int lo,int hi,int& out)->bool {
+            if(!std::isfinite(v) || std::trunc(v)!=v || v<double(lo) || v>double(hi))return false;
+            out=int(v);return true;
+        };
         while (i<end) {
             if (end-i<4) return false;
-            int rgb=int(data[i++]);
-            int alpha=std::clamp(int(data[i++]*255+0.5),0,255);
+            int rgb=0,length=0;
+            if(!exactInt(data[i++],0,0xFFFFFF,rgb))return false;
+            double alphaRaw=data[i++];
+            if(!std::isfinite(alphaRaw))return false;
+            int alpha=std::clamp(int(alphaRaw*255+0.5),0,255);
             Color color((UINT(alpha)<<24)|UINT(rgb));
-            float width=float(data[i++]);
-            int length=int(data[i++]);
-            if (length<1 || length>end-i) return false;
+            double widthRaw=data[i++];
+            if(!std::isfinite(widthRaw)||widthRaw<0)return false;
+            float width=float(widthRaw);
+            if(!exactInt(data[i++],1,end-i,length))return false;
             int stop=i+length;
             if(width>0) {pen.SetColor(color);pen.SetWidth(width);}
             else fill.SetColor(color);
@@ -67,7 +75,8 @@ class Painter {
             path.Reset();path.SetFillMode(FillModeWinding);
             PointF cur{},first{};
             while (i<stop) {
-                int op=int(data[i++]);
+                int op=0;
+                if(!exactInt(data[i++],0,4,op))return false;
                 if (op==3) {path.CloseFigure();cur=first;continue;}
                 if (stop-i<2) return false;
                 PointF point{float(data[i]),float(data[i+1])};
@@ -99,24 +108,30 @@ class Painter {
         return true;
     }
 public:
+    bool ready() const { return js!=nullptr; }
     bool init() {
         auto script=resource(101);
-        js.reset(script.empty()?nullptr:mochi_start(script.c_str(),script.size()));
+        if(script.empty())return false;
+        Engine *next=mochi_start(script.c_str(),script.size());
+        if(!next)return false;
+        js.reset(next);
         count=0;
-        return js!=nullptr;
+        return true;
     }
     void reset() {
         if(js) mochi_reset(js.get());
         count=0;
     }
     bool sample(const Input& a) {
+        if(!js)return false;
         const double args[23]={a.t,a.x,a.y,double(a.buttons),double(a.down),double(a.wheel),
             double(a.volume),double(a.nap),double(a.size),double(a.coat),a.left,a.top,a.right,a.bottom,
             double(a.manual),1,double(a.iris),double(a.pattern),double(a.band),double(a.accessory),
             double(a.sensitivity),double(a.distance),double(a.antics)};
         count=mochi_frame(js.get(),args,data.data(),data.size());
-        return count>6 && data[5]>=0 && data[5]<=count-6 &&
-            std::all_of(data.begin(),data.begin()+count,[](double n){return std::isfinite(n);});
+        if(count<=6 || !std::all_of(data.begin(),data.begin()+count,[](double n){return std::isfinite(n);}))return false;
+        auto okInt=[](double v,int lo,int hi){return std::trunc(v)==v && v>=double(lo) && v<=double(hi);};
+        return okInt(data[3],0,2) && okInt(data[4],0,19) && okInt(data[5],0,count-6);
     }
     bool hasToy() const {return 6+int(data[5])<count;}
     double x() const {return data[0];}
