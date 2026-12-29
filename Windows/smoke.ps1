@@ -30,7 +30,7 @@ public static class MochiSmoke {
 }
 '@
 if (![MochiSmoke]::Exists('Shell_TrayWnd')) {
-    Write-Host 'No Explorer notification area on this runner. Only native --verify is available.'
+    Write-Host 'SKIP: No Explorer notification area on this runner. Only native --verify is available.'
     exit 0
 }
 if ([MochiSmoke]::Exists('MochiCursor.Controller.1')) { throw 'Exit the running instance before the smoke test' }

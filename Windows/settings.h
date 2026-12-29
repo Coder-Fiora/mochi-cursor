@@ -131,7 +131,7 @@ struct Settings {
         add(root,Login,L"登录时启动",atLogin());
         line();
         add(root,Reset,L"恢复外观与行为默认值");
-        add(root,About,L"使用说明 · Mochi 1.3.1");
+        add(root,About,L"使用说明 · Mochi 1.3.2");
         add(root,Quit,L"退出麻薯猫");
         return root;
     }
