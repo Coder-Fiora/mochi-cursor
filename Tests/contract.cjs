@@ -33,24 +33,43 @@ assert(winActions && winActions[1].split(',').length === 20, 'Expected 20 action
 const wavFiles = fs.readdirSync(path.join(root, 'Assets')).filter(f => f.endsWith('.wav')).sort();
 assert.strictEqual(wavFiles.length, 16, `Expected 16 WAV files in Assets/, got ${wavFiles.length}`);
 const rc = read('Windows/resources.rc.in');
-for (const wav of wavFiles) {
-  assert(rc.includes(`Assets/${wav}`), `Missing ${wav} in Windows/resources.rc.in`);
+const expectedWavOrder = [
+  [110, 'meow.wav'], [111, 'chirp.wav'], [112, 'soft.wav'], [113, 'purr.wav'],
+  [114, 'shiba.wav'], [115, 'shiba_reply.wav'], [116, 'corgi.wav'], [117, 'corgi_reply.wav'],
+  [118, 'bunny.wav'], [119, 'bunny_reply.wav'], [120, 'hamster.wav'], [121, 'hamster_reply.wav'],
+  [122, 'fox.wav'], [123, 'fox_reply.wav'], [124, 'panda.wav'], [125, 'panda_reply.wav']
+];
+for (const [id, wav] of expectedWavOrder) {
+  assert(wavFiles.includes(wav), `Missing Assets/${wav}`);
+  const re = new RegExp(`^${id}\\s+WAVE\\s+"@ROOT@/Assets/${wav.replace('.', '\\.')}"`, 'm');
+  assert(re.test(rc), `WAV resource ID/order mismatch for ${id} -> Assets/${wav} in Windows/resources.rc.in`);
 }
 
-// 4. Version parity across Mac and Windows
+// 4. Version parity across Mac, Windows, CMake, and user docs
 const plist = read('Native/Info.plist');
 const verMatch = plist.match(/<key>CFBundleShortVersionString<\/key>\s*<string>([^<]+)<\/string>/);
 assert(verMatch, 'Missing CFBundleShortVersionString in Native/Info.plist');
 const version = verMatch[1];
 assert(read('Windows/build.ps1').includes(`Mochi-${version}-Windows-x64.zip`), 'Version mismatch in Windows/build.ps1');
+assert(read('Windows/CMakeLists.txt').includes(`project(MochiCursor VERSION ${version}`), 'Version mismatch in Windows/CMakeLists.txt');
 assert(rc.includes(`VALUE "FileVersion", "${version}"`), 'FileVersion mismatch in Windows/resources.rc.in');
 assert(rc.includes(`VALUE "ProductVersion", "${version}"`), 'ProductVersion mismatch in Windows/resources.rc.in');
 assert(read('Windows/main.cpp').includes(`麻薯猫 ${version}`), 'About dialog version mismatch in Windows/main.cpp');
 assert(winSettings.includes(`Mochi ${version}`), 'Menu version mismatch in Windows/settings.h');
+assert(read('Windows/README.txt').includes(`Mochi Cursor ${version}`), 'Version mismatch in Windows/README.txt');
+assert(read('安装与使用.txt').includes(`Mochi 麻薯猫 ${version}`), 'Version mismatch in 安装与使用.txt');
 
-// 5. Playground.html contains engine.js and app.js updates
-const playground = read('Playground.html');
-assert(playground.includes('function solidBounds'), 'Playground.html missing solidBounds (run python3 package_web.py)');
-assert(playground.includes('function sanitizePrefs'), 'Playground.html missing sanitizePrefs (run python3 package_web.py)');
+// 5. Byte-for-byte Playground.html freshness check (matches package_web.py)
+let expectedPlayground = read('Web/index.html')
+  .replace('/*STYLE*/', read('Web/style.css'))
+  .replace('/*ENGINE*/', read('Web/engine.js'))
+  .replace('/*APP*/', read('Web/app.js'));
+for (const wav of wavFiles) {
+  const token = wav.slice(0, -4).toUpperCase() + '_WAV';
+  const b64 = fs.readFileSync(path.join(root, 'Assets', wav)).toString('base64');
+  expectedPlayground = expectedPlayground.split(token).join(b64);
+}
+const actualPlayground = read('Playground.html');
+assert.strictEqual(actualPlayground, expectedPlayground, 'Playground.html is stale; run python3 package_web.py');
 
-console.log(`PASS contract checks: version=${version}, coats=14, actions=20, wavs=16, Playground.html fresh`);
+console.log(`PASS contract checks: version=${version}, coats=14, actions=20, wavs=16 (IDs 110..125), Playground.html byte-for-byte fresh`);
