@@ -124,6 +124,7 @@ select{appearance:none;padding-right:28px;background:white url("data:image/svg+x
 #restore{margin-top:11px}
 #prefs output{min-width:42px;text-align:right;font-variant-numeric:tabular-nums;font-size:13px;color:#746f65}
 #prefs input[type=range]{width:47%;accent-color:#342e2b;margin-left:auto;margin-right:10px}
+#listen:disabled{opacity:.4;cursor:default}
 #listen{margin-left:auto;margin-right:6px}
 #prefs input[type=checkbox]{appearance:none;width:36px;height:21px;margin:0;border-radius:14px;background:#dbd9d2;padding:3px}
 #prefs input[type=checkbox]:checked{background:#f6b82d}

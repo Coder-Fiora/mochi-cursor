@@ -1,5 +1,6 @@
 #pragma once
 #include "system.h"
+#include "voice.h"
 #include <fstream>
 namespace mochi {
 inline bool verify(HWND window) {
@@ -10,6 +11,8 @@ inline bool verify(HWND window) {
     HMENU menu=prefs.menu(false,false,true);
     if(!menu || GetMenuItemCount(menu)<20 || GetMenuItemCount(GetSubMenu(menu,3))!=14 ||
         GetMenuItemCount(GetSubMenu(menu,13))!=20 || probe.size!=68 || probe.nap!=25)return false;
+    if(prefs.soundVolume()!=100 || GetMenuItemCount(GetSubMenu(menu,14))!=11 ||
+       GetMenuItemID(GetSubMenu(menu,14),5)!=UINT(Choice+Settings::volumeIndex*choiceStride+5))return false;
     for(int n=0;n<10;n++) {
         auto sub=GetSubMenu(menu,3+n);
         for(int j=0;j<GetMenuItemCount(sub);j++)
@@ -62,9 +65,15 @@ inline bool verify(HWND window) {
     drag.t+=0.1;drag.buttons=drag.down=1;
     if(!painter.sample(drag))return false;
     drag.t+=0.05;drag.down=0;drag.x=40;
-    if(!painter.sample(drag)||painter.action()!=13)return false;
+    if(!painter.sample(drag)||painter.action()!=13||painter.sound()!=4)return false;
     Overlay toy;
     if(!toy.display(window,painter,drag,POINT{32,45},1.5f))return false;
+    drag.t+=1;
+    if(!painter.sample(drag)||painter.action()!=13||painter.sound()||painter.quiet())return false;
+    drag.buttons=0;drag.t+=.1;
+    if(!painter.sample(drag)||painter.hasToy()||painter.sound())return false;
+    drag.t+=.16;
+    if(!painter.sample(drag)||painter.sound()!=5)return false;
     a.t=drag.t+2;
     for(int coat=0;coat<14;coat++) {
         for(int v=0;v<3;v++) {
@@ -76,8 +85,11 @@ inline bool verify(HWND window) {
     menu=prefs.menu(false,false,true);
     if(!menu || GetMenuItemID(menu,12)!=UINT(Choice+9*choiceStride))return false;
     DestroyMenu(menu);
-    for(int id=110;id<=125;id++)
-        if(resource(id,L"WAVE").substr(0,4)!="RIFF")return false;
+    for(int id=110;id<=125;id++) {
+        auto wav=resource(id,L"WAVE");
+        if(!painter.voiceMix(5,id<114?0:8+(id-114)/2,0,wav))return false;
+        if(wav.size()<44 || wav.back()!=0 || wav[wav.size()-2]!=0)return false;
+    }
     if(resource(102).find("nativeFrame")==std::string::npos||resource(103).empty()) return false;
     log<<"PASS paws, wheel, volume, nap, wake, embedded HTML and 16 WAVs"<<std::endl;
     Bitmap sheet(800,640,PixelFormat32bppPARGB);

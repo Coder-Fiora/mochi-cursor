@@ -1,5 +1,7 @@
 #include "system.h"
 #include "verify.h"
+#include "voice.h"
+#include "wake.h"
 #include <wtsapi32.h>
 #include <cwchar>
 
@@ -28,6 +30,7 @@ class Desktop {
     Settings settings;
     CursorDot dot;
     Speaker speaker;
+    std::string playingWave; // SND_MEMORY must outlive asynchronous playback.
     Input input;
     HMONITOR monitor=nullptr;
     MONITORINFO info{sizeof(info)};
@@ -36,7 +39,8 @@ class Desktop {
     bool hasLogical=false,displayResetPending=false;
     float scale=1;
     int lastAction=-1,renderFailures=0,trayRetries=0;
-    bool paused=false,locked=false,suspended=false,menuOpen=false,shown=false,hiddenState=true;
+    WakeState wakeState;
+    bool paused=false,menuOpen=false,shown=false,hiddenState=true;
     bool useDot=false,hotkey=false,queued=false,blocked=false,registered=false,saveWarned=false;
     bool timerFailed=false,wtsRegistered=false;
     double nextDraw=0,nextMove=0,lastDraw=0,nextCheck=0,lastMove=0,lastSound=-1;
@@ -48,7 +52,22 @@ class Desktop {
         timerFailed=false;
         if(ms && !SetTimer(host,1,ms,nullptr)){timerPeriod=0;timerFailed=true;}
     }
-    bool inactive()const {return paused||locked||suspended||menuOpen;}
+    bool inactive()const {return paused||wakeState.sleeping()||menuOpen;}
+    static int pressedButtons() {
+        return (GetAsyncKeyState(VK_LBUTTON)&0x8000?1:0) |
+               (GetAsyncKeyState(VK_RBUTTON)&0x8000?2:0) |
+               (GetAsyncKeyState(VK_MBUTTON)&0x8000?4:0);
+    }
+    void stopSound() {
+        PlaySoundW(nullptr,nullptr,0);
+        playingWave.clear();
+        lastSound=-1;
+    }
+    void setSleeping(WakeState::Reason reason,bool asleep) {
+        if(!wakeState.update(reason,asleep,asleep?0:pressedButtons()))return;
+        if(asleep)stopSound();
+        sync();
+    }
     void hide() {
         if(shown)ShowWindow(overlay,SW_HIDE);
         if(!hiddenState || shown) {
@@ -65,14 +84,21 @@ class Desktop {
         if(create) registered=Shell_NotifyIconW(NIM_ADD,&tray)!=FALSE;
         else if(registered)Shell_NotifyIconW(NIM_MODIFY,&tray);
     }
-    void sound(bool purr) {
-        if(!settings.enabled(Sound)||(purr&&!settings.enabled(Purr)))return;
+    void sound(int cue) {
+        if(wakeState.sleeping()||!settings.enabled(Sound)||!settings.soundVolume()||(cue==2&&!settings.enabled(Purr)))return;
         double now=seconds();
         if(now-lastSound<0.27)return;
         int n=settings.get(9);
         if(n==3)n=int(GetTickCount64()%3);
-        lastSound=now;
-        PlaySoundW(MAKEINTRESOURCEW(voiceResource(settings.get(0),purr,n)),instance,SND_RESOURCE|SND_ASYNC|SND_NODEFAULT);
+        const int coat=settings.get(0);
+        const bool reply=cue==2||cue==3||cue==5;
+        auto wav=resource(voiceResource(coat,reply,n),L"WAVE");
+        if(!painter.voiceMix(cue,coat,n,wav,settings.soundVolume()))return;
+        PlaySoundW(nullptr,nullptr,0);
+        playingWave.swap(wav);
+        if(PlaySoundW(reinterpret_cast<LPCWSTR>(playingWave.data()),nullptr,SND_MEMORY|SND_ASYNC|SND_NODEFAULT))
+            lastSound=now;
+        else playingWave.clear();
     }
     void sync() {
         settings.apply(input);canvas.clearCycle();
@@ -88,10 +114,11 @@ class Desktop {
         if(id==Login && !toggleLogin())warn(L"无法修改当前用户的登录启动项。");
         if(id==Dot)useDot=!useDot;
         const int previousCoat=settings.get(0);
+        const int previousVolume=settings.soundVolume();
         if(id==Reset){settings=Settings();useDot=false;}
         if(id==About) {
             MessageBoxW(host,L"左键托盘猫头暂停或继续，右键可装扮小猫。\n"
-                L"左键、右键和中键分别伸爪，拖动推毛线球，滚轮打滚，快速晃动会转晕，调节音量时宠物会叫。\n\n"
+                L"左键、右键和中键分别伸爪，左键拖动提起宠物，双击或滚轮打滚，快速晃动会转晕，调节音量时宠物会叫。\n\n"
                 L"红点只替换普通箭头，暂停和退出会恢复。游乐场在浏览器中离线运行，偏好独立保存。\n"
                 L"快捷键 Ctrl + Alt + Shift + M（若未被其他程序占用）。\n\n"
                 L"Mochi Cursor · MIT · 含 QuickJS-ng，详见 LICENSE.txt。",
@@ -100,10 +127,10 @@ class Desktop {
         int pendingDemo=-1;
         if(id>=Demo && id<Demo+20){paused=false;pendingDemo=id-Demo;}
         if(id>=Sound&&id<=Fullscreen) settings.options[10+id-Sound].value^=1;
-        if(id>=Choice&&id<Choice+10*choiceStride) {
+        if(id>=Choice&&id<Choice+int(settings.options.size())*choiceStride) {
             int n=(id-Choice)/choiceStride,v=(id-Choice)%choiceStride;
             if(!(n==9 && settings.get(0)>=8) && v<int(settings.options[n].labels.size()))settings.options[n].value=v;
-            if(n==9)sound(false);
+            if(n==9)sound(1);
         }
         if((id==Pause || pendingDemo>=0) && !paused) {
             renderFailures=0;
@@ -112,7 +139,10 @@ class Desktop {
                 warn(L"动画引擎不可用，保持暂停状态。");
             }
         }
-        if(previousCoat!=settings.get(0)||!settings.enabled(Sound))PlaySoundW(nullptr,nullptr,0);
+        if(previousCoat!=settings.get(0)||previousVolume!=settings.soundVolume()||!settings.enabled(Sound)||
+           (id==Pause&&paused)||(id==Purr&&!settings.enabled(Purr))){
+            stopSound();
+        }
         if(id==Reset || id>=Choice || (id>=Sound&&id<=Fullscreen)) {
             if(!settings.save() && !saveWarned) {
                 saveWarned=true;
@@ -123,7 +153,7 @@ class Desktop {
         sync();
     }
     void showMenu() {
-        if(menuOpen||suspended||locked)return;
+        if(menuOpen||wakeState.sleeping())return;
         menuOpen=true;hide();rate(0);
         auto m=settings.menu(paused,useDot,hotkey);
         POINT p{};GetCursorPos(&p);SetForegroundWindow(host);
@@ -187,9 +217,7 @@ class Desktop {
             logicalY+=(pos.y-last.y)/double(scale);
         }
         last=pos;
-        int buttons=(GetAsyncKeyState(VK_LBUTTON)&0x8000?1:0) |
-                    (GetAsyncKeyState(VK_RBUTTON)&0x8000?2:0) |
-                    (GetAsyncKeyState(VK_MBUTTON)&0x8000?4:0);
+        int buttons=wakeState.sample(pressedButtons(),input.down);
         bool changed=buttons!=input.buttons;
         input.buttons=buttons;
         input.volume|=speaker.poll(GetTickCount64());
@@ -200,7 +228,11 @@ class Desktop {
         if(moved||buttons||discrete)canvas.clearCycle();
         bool wake=moved && !wasActive;
         auto& r=info.rcMonitor;
-        if(shown && !discrete && (now<nextDraw || now-lastDraw<0.009) && !wake) {
+        // Translation alone reuses the previous offset, which may now put
+        // a paw outside the monitor. Resample the pose on these moves.
+        const double margin=(input.size*(.8+.56*std::max(1.,input.distance/100.))+4)*scale;
+        const bool edge=moved && std::min({pos.x-r.left,r.right-pos.x,pos.y-r.top,r.bottom-pos.y})<=margin;
+        if(shown && !discrete && !edge && (now<nextDraw || now-lastDraw<0.009) && !wake) {
             if(moved && now>=nextMove) {
                 canvas.move(overlay,pos);
                 nextMove=now+(eco?0.022:0.008);
@@ -237,8 +269,7 @@ class Desktop {
             }
         }
         int id=painter.action();
-        if(painter.sound())sound(false);
-        if(id==12 && lastAction!=12)sound(true);
+        if(int cue=painter.sound())sound(cue);
         lastAction=id;
         input.down=input.wheel=0;input.volume=false;input.manual=-1;
         bool asleep=painter.quiet()==2 && !active;
@@ -283,11 +314,11 @@ class Desktop {
             return 0;
         case reopenMessage:showMenu();return 0;
         case WM_WTSSESSION_CHANGE:
-            if(wp==WTS_SESSION_LOCK||wp==WTS_SESSION_UNLOCK){locked=wp==WTS_SESSION_LOCK;sync();}
+            if(wp==WTS_SESSION_LOCK||wp==WTS_SESSION_UNLOCK)setSleeping(WakeState::Lock,wp==WTS_SESSION_LOCK);
             return 0;
         case WM_POWERBROADCAST:
             if(wp==PBT_APMSUSPEND||wp==PBT_APMRESUMEAUTOMATIC||wp==PBT_APMRESUMESUSPEND) {
-                suspended=wp==PBT_APMSUSPEND;sync();
+                setSleeping(WakeState::System,wp==PBT_APMSUSPEND);
             }
             return TRUE;
         case WM_QUERYENDSESSION:hide();return TRUE;

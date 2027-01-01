@@ -18,8 +18,15 @@ const fs=require('node:fs');
  }
  await p.mouse.wheel(0,200);await wait('roll');
  await p.mouse.move(882,427);await p.mouse.down();await p.mouse.move(790,414,{steps:5});
- await wait('stretch');assert.ok(await p.evaluate(()=>player.drag));await p.mouse.up();
+ await wait('stretch');assert.ok(await p.evaluate(()=>player.drag));
+ await p.waitForTimeout(850);
+ const phase=await p.evaluate(()=>player.prev.t);
+ await p.waitForFunction(t=>player.drag&&Math.abs(player.prev.t-t)>.12,phase);
+ await p.mouse.up();
+ await p.waitForFunction(()=>!player.drag&&player.key!=='stretch');
  await p.mouse.click(184,200);await wait('load');
+ // The loading click and a previous landing can still be in cooldown.
+ await p.waitForFunction(()=>clock()-voiceAt>.32);
  await p.keyboard.press('m');await wait('meow');
  await p.waitForFunction(()=>document.getElementById('voice').currentTime>0);
  await p.click('#coats button:nth-child(2)');await p.click('#settings');await p.selectOption('#nap','8');
@@ -27,6 +34,18 @@ const fs=require('node:fs');
  assert.equal(await p.evaluate(()=>opts.coat),1); assert.equal(await p.evaluate(()=>opts.nap),8);
  await p.click('#goSheet');
  const n=await p.locator('#clips button').count();assert.equal(n,20);
+ // Playing uses intermediate samples, while pause and seek are frame exact.
+ assert.ok(await p.evaluate(()=>{
+   choose(clips[1]);modelTick(.005)
+   const one=renderedModel
+   modelTick(.005)
+   const advancing=frame===0 && renderedModel!==one
+   seek(0);modelTick(0)
+   const paused=renderedModel
+   modelTick(.02)
+   return advancing && frame===0 && paused===renderedModel
+ }))
+
  let frameCount=0;
  for(let j=0;j<n;j++){
     await p.locator('#clips button').nth(j).click();

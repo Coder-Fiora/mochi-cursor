@@ -637,33 +637,90 @@ final class VolumeObserver {
     }
 }
 
-// Only compare front app bounds. No screenshots, titles or window contents are read.
+// Button polling continues after wake even when the original press was
+// cancelled at suspend. Ignore those buttons until release or a fresh down.
+struct WakeButtons {
+    var held: Int = 0
+    mutating func sample(_ current: Int, down: Int) -> Int {
+        held &= current & ~down
+        return current & ~held
+    }
+}
+
+struct SuspendReason: OptionSet {
+    let rawValue: Int
+    static let systemSleep = SuspendReason(rawValue: 1 << 0)
+    static let screenSleep = SuspendReason(rawValue: 1 << 1)
+    static let sessionInactive = SuspendReason(rawValue: 1 << 2)
+    static func reason(for name:Notification.Name) -> SuspendReason {
+        switch name {
+        case NSWorkspace.willSleepNotification, NSWorkspace.didWakeNotification: return .systemSleep
+        case NSWorkspace.screensDidSleepNotification, NSWorkspace.screensDidWakeNotification: return .screenSleep
+        case NSWorkspace.sessionDidResignActiveNotification, NSWorkspace.sessionDidBecomeActiveNotification: return .sessionInactive
+        default: return []
+        }
+    }
+}
+
+// AppKit may report a pointer exactly on the outer maxX/maxY. First
+// resolve shared seams using the normal half-open bounds, then allow
+// the closed outer edge. Never place an overlay in a display gap.
+func screenAt<T>(_ point: CGPoint, in screens: [T], frame: (T) -> CGRect) -> T? {
+    var edge: T?
+    for screen in screens {
+        let rect = frame(screen)
+        if rect.isEmpty { continue }
+        if rect.contains(point) { return screen }
+        if point.x >= rect.minX && point.x <= rect.maxX &&
+           point.y >= rect.minY && point.y <= rect.maxY { edge = screen }
+    }
+    return edge
+}
+
+// A single window-list query covers every display. Alternating across
+// a seam must not synchronously query WindowServer on each mouse event.
 final class FullscreenGuard {
-    var next=0.0, blocked=false, lastPID:pid_t=0
-    var lastID: CGDirectDisplayID=0
-    private(set) var lastQueryUnknown=false
-    static func covers(_ window:CGRect,_ display:CGRect) -> Bool {
+    var next = 0.0
+    private var windows: [CGRect] = []
+    private var lastID: CGDirectDisplayID?
+    private var blocked = false
+    private(set) var lastQueryUnknown = false
+
+    static func covers(_ window: CGRect, _ display: CGRect) -> Bool {
         abs(window.minX-display.minX)<2 && abs(window.minY-display.minY)<2 &&
         abs(window.width-display.width)<3 && abs(window.height-display.height)<3
     }
-    func update(_ screen:NSScreen, now:Double)->Bool{
-        guard let id=(screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value else{return false}
-        if now<next && id==lastID {return blocked}
-        next=now+2.2;lastID=id;blocked=false;lastQueryUnknown=false
-        guard let app=NSWorkspace.shared.frontmostApplication,app.processIdentifier != getpid(),app.bundleIdentifier != "com.apple.finder" else{return false}
-        let display=CGDisplayBounds(id)
-        guard let rows=CGWindowListCopyWindowInfo([.optionOnScreenOnly,.excludeDesktopElements], kCGNullWindowID) as? [[String:Any]] else{
-            lastQueryUnknown=true
-            return false
+    func update(_ screen: NSScreen, now: Double) -> Bool {
+        guard let id = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value else { return false }
+        return update(id: id, bounds: CGDisplayBounds(id), now: now, query: frontWindows)
+    }
+    func update(id: CGDirectDisplayID, bounds: @autoclosure () -> CGRect, now: Double,
+                query: () -> [CGRect]?) -> Bool {
+        if now >= next {
+            let result = query()
+            lastQueryUnknown = result == nil
+            windows = result ?? []
+            next = now + 2.2
+            lastID = nil
         }
-        for row in rows {
-            guard (row[kCGWindowOwnerPID as String] as? Int32)==app.processIdentifier,
-                  (row[kCGWindowLayer as String] as? Int)==0,
-                  let info=row[kCGWindowBounds as String] as? NSDictionary,
-                  let frame=CGRect(dictionaryRepresentation:info) else{continue}
-            if Self.covers(frame,display){blocked=true;break}
+        if id != lastID {
+            lastID = id
+            let display = bounds()
+            blocked = windows.contains { Self.covers($0, display) }
         }
         return blocked
+    }
+    private func frontWindows() -> [CGRect]? {
+        guard let app = NSWorkspace.shared.frontmostApplication, app.processIdentifier != getpid(),
+              app.bundleIdentifier != "com.apple.finder" else { return [] }
+        guard let rows = CGWindowListCopyWindowInfo([.optionOnScreenOnly,.excludeDesktopElements], kCGNullWindowID) as? [[String:Any]] else { return nil }
+        // Cache only bounds of front-app windows, never titles or contents.
+        return rows.compactMap { row in
+            guard (row[kCGWindowOwnerPID as String] as? Int32) == app.processIdentifier,
+                  (row[kCGWindowLayer as String] as? Int) == 0,
+                  let info = row[kCGWindowBounds as String] as? NSDictionary else { return nil }
+            return CGRect(dictionaryRepresentation: info)
+        }
     }
 }
 

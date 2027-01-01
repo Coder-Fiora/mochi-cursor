@@ -4,30 +4,14 @@ import AVFoundation
 import ServiceManagement
 
 let defaults = UserDefaults.standard
-let settings:[String:Any]=["coat":0,"size":68,"sound":true,"arrow":false,"nap":25,
+let settings:[String:Any]=["coat":0,"size":68,"sound":true,"soundVolume":100,"arrow":false,"nap":25,
     "iris":0,"pattern":0,"band":0,"accessory":0,"voiceID":0,"sensitivity":100,"distance":100,
     "purr":true,"antics":true,"fullscreen":true,"energy":false]
 defaults.register(defaults:settings)
 let sizes=[44,56,68,88,114,142]
 let rests=[8,15,25,60,180]
 let colors=["黑芝麻","焦糖橘","奶油白","蓝莓灰","海盐布偶","焦糖三花","奶牛牛","银虎斑美短","柴犬","柯基","垂耳兔","仓鼠","小狐狸","小熊猫"]
-let petVoices=["shiba","corgi","bunny","hamster","fox","panda"]
-func voiceName(coat:Int,reply:Bool,variant:Int) -> String {
-    if petVoices.indices.contains(coat-8) {
-        return petVoices[coat-8] + (reply ? "_reply" : "")
-    }
-    if reply {return "purr"}
-    let voices=["meow","chirp","soft"]
-    return voices[voices.indices.contains(variant) ? variant : Int.random(in:0..<voices.count)]
-}
 let actions=["待机","散步","奔跑","坐下","加载","趴下","睡觉","醒来","左爪","右爪","双爪","转晕摔倒","轻晃转身","伸懒腰","叫声","打滚","舔毛","挠耳朵","打哈欠","踩奶"]
-
-struct SuspendReason: OptionSet {
-    let rawValue: Int
-    static let systemSleep = SuspendReason(rawValue: 1 << 0)
-    static let screenSleep = SuspendReason(rawValue: 1 << 1)
-    static let sessionInactive = SuspendReason(rawValue: 1 << 2)
-}
 
 final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelegate, WKScriptMessageHandler, WKNavigationDelegate {
     private var activePainter:Painter?
@@ -43,17 +27,16 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindo
         activePainter=current
         return current
     }
-    let cursor = CursorControl()
+    lazy var cursor = CursorControl()
     let volume = VolumeObserver()
     var status: NSStatusItem!
-    var menu = NSMenu()
+    lazy var menu = NSMenu()
     var panel: NSPanel!
     var pet: PetView!
     var playground: NSWindow?
     var web: WKWebView?
     let full=FullscreenGuard()
-    var sound: AVAudioPlayer?
-    var soundKey=""
+    let voices = VoicePlayer()
     var volumePending=false, rate=0, lastInput=0.0
     var lastIndex = -1
     var maxRate=60, clockID:UInt32=0
@@ -67,10 +50,11 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindo
     var timer:Timer?
     var paused=false, tracking=false
     var suspendReasons: SuspendReason = []
+    var wakeButtons = WakeButtons()
     var inactive: Bool { !suspendReasons.isEmpty }
     var hotkey:Hotkey?
     var lastPosition = CGPoint(x:-1e6,y:-1e6)
-    var previousButtons=0, lastTick = -1.0
+    var previousButtons=0, lastTick = -1.0, lastDrag = -10.0
     var signals:[DispatchSourceSignal]=[]
     var runTest=false, webTest=false, ticks=0
     var screens:[NSScreen]=[]
@@ -236,20 +220,16 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindo
         arrow = cleanArrow; power = cleanEnergy; hideFull = cleanFull
         art = [cleanIris, cleanPattern, cleanBand, cleanAccessory, cleanSens, cleanDist, cleanAntics ? 1 : 0]
         clockID=0;full.next=0;lastIndex = -1;prefsChanged=true
-        if coat != oldCoat || !cleanSound {sound?.stop();sound=nil}
+        let soundVolume = VoicePlayer.percentage(defaults.object(forKey:"soundVolume")) ?? 100
+        pref["soundVolume"] = soundVolume
+        if soundVolume != voices.volume { voices.setVolume(soundVolume) }
+        if coat != oldCoat || pref["sound"] as? Bool == false ||
+           (voices.cue == .pet && pref["purr"] as? Bool == false) { voices.recover() }
     }
-    func playVoice(_ purring:Bool=false){
-        let soundOn = (pref["sound"] as? Bool) ?? true
-        let purrOn = (pref["purr"] as? Bool) ?? true
-        guard soundOn && (!purring || purrOn) else{return}
-        let variant = (pref["voiceID"] as? Int) ?? 0
-        let name=voiceName(coat:coat,reply:purring,variant:variant)
-        guard let url=Bundle.main.url(forResource:name,withExtension:"wav") else{return}
-        if sound==nil || soundKey != name {sound=try? AVAudioPlayer(contentsOf:url);soundKey=name}
-        sound?.volume=purring ? 0.34:0.48;sound?.currentTime=0;sound?.play()
-        DispatchQueue.main.asyncAfter(deadline:.now()+3.5){[weak self] in
-            if self?.sound?.isPlaying==false {self?.sound=nil}
-        }
+    func playVoice(_ cue: VoiceCue = .call, preview: Bool = false) {
+        guard !inactive, voices.volume > 0, pref["sound"] as? Bool != false,
+              cue != .pet || pref["purr"] as? Bool != false else { return }
+        voices.play(cue, coat: coat, voice: pref["voiceID"] as? Int ?? 0, engine: painter, preview: preview)
     }
     func setRate(_ new:Int){
         let hz=(paused || inactive || tracking) ? 0 : new
@@ -260,23 +240,23 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindo
         t.tolerance=hz<15 ? 0.014:0.0006
         RunLoop.main.add(t,forMode:.common);timer=t
     }
-    private func reason(for name:Notification.Name) -> SuspendReason {
-        switch name {
-        case NSWorkspace.willSleepNotification, NSWorkspace.didWakeNotification: return .systemSleep
-        case NSWorkspace.screensDidSleepNotification, NSWorkspace.screensDidWakeNotification: return .screenSleep
-        case NSWorkspace.sessionDidResignActiveNotification, NSWorkspace.sessionDidBecomeActiveNotification: return .sessionInactive
-        default: return []
-        }
-    }
     @objc func frontChanged(){full.next=0;if !inactive && !paused && !tracking {tick()}}
     @objc func screenChange(){screens=NSScreen.screens;clockID=0;full.next=0;hidePet();setRate(30)}
     @objc func suspendPet(_ note:Notification){
-        suspendReasons.insert(reason(for:note.name))
-        hidePet();setRate(0)
+        let first = !inactive
+        suspendReasons.insert(SuspendReason.reason(for:note.name))
+        if first { web?.evaluateJavaScript("window.desktopSleep?.(true)") }
+        volumePending=false
+        voices.stop();hidePet();setRate(0)
     }
     @objc func resumePet(_ note:Notification){
-        suspendReasons.remove(reason(for:note.name))
+        guard suspendReasons.remove(SuspendReason.reason(for:note.name)) != nil else { return }
         guard suspendReasons.isEmpty else { return }
+        wakeButtons.held = NSEvent.pressedMouseButtons & 7
+        previousButtons = 0
+        lastCall = -10
+        web?.evaluateJavaScript("window.desktopSleep?.(false)")
+        voices.recover()
         installGlobalMonitorIfNeeded()
         volume.healthCheck()
         screenChange()
@@ -305,7 +285,8 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindo
         }
         // A sleeping pet can respond immediately without a 60 Hz polling loop.
         let now=ProcessInfo.processInfo.systemUptime
-        if !pendingMove && rate<30 && (!suspended || now-lastTick>0.016) {
+        let buttonEdge = press != 0 || e.type == .leftMouseUp || e.type == .rightMouseUp || e.type == .otherMouseUp
+        if !pendingMove && (buttonEdge || rate<30) && (!suspended || now-lastTick>0.016) {
             lastTick=now
             pendingMove=true
             DispatchQueue.main.async { [weak self] in
@@ -326,7 +307,11 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindo
             cancelCursorRecovery()
             if panel.isVisible { panel.orderOut(nil) }
         }
-        if !suspended {pet.finishRest();sleepState=nil;activePainter?.reset(); suspended=true;lastTick = -1;lastIndex = -1}
+        if !suspended {
+            pet.finishRest();sleepState=nil
+            if !cursor.hidden { pet.sprite=nil }
+            activePainter?.reset();suspended=true;lastTick = -1;lastIndex = -1;lastDrag = -10
+        }
         action = -1;press=0;wheel=0
         lastScroll=CGEventSource.counterForEventType(.combinedSessionState,eventType:.scrollWheel)
     }
@@ -343,22 +328,28 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindo
             }
             return
         }
-        guard let screen=screens.first(where:{$0.frame.contains(pos)}) ?? screens.first else{hidePet();return}
+        guard let screen=screenAt(pos, in:screens, frame:{ $0.frame }) else {
+            hidePet();setRate(6);return
+        }
         let rect=screen.frame
         if hideFull && !runTest && full.update(screen,now:now){hidePet();setRate(2);return}
         let did=(screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? 0
-        if clockID != did || prefsChanged {
+        let switchedDisplay = clockID != did
+        if switchedDisplay || prefsChanged {
             maxRate=power ? 45 : min(120,max(60,screen.maximumFramesPerSecond));clockID=did
         }
-        // Keep the system cursor available on the menu bar, including the pause menu.
-        if pos.y >= rect.maxY-NSStatusBar.system.thickness && !runTest {
+        // Finish an existing drag and landing at the top edge. Keep the
+        // system arrow over the menu bar, including while the pet is visible.
+        let menuBar = pos.y >= rect.maxY-NSStatusBar.system.thickness && !runTest
+        let held = !suspended && previousButtons & 1 != 0
+        if menuBar && !held && now-lastDrag > 0.55 {
             hidePet();setRate(6)
             if changed && ((pref["sound"] as? Bool) ?? true) && now-lastCall>0.27 {
                 lastCall=now;playVoice()
             }
             return
         }
-        let buttons=NSEvent.pressedMouseButtons & 7
+        let buttons = wakeButtons.sample(NSEvent.pressedMouseButtons & 7, down: press)
         let count=CGEventSource.counterForEventType(.combinedSessionState,eventType:.scrollWheel)
         if count != lastScroll && wheel==0 && !suspended && globalMonitorActive {wheel=1}
         lastScroll=count
@@ -366,14 +357,21 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindo
             if !prefsChanged && !changed && action<0 && wheel==0 && buttons==0 && press==0 && pos==lastPosition{return}
             pet.finishRest()
         }
-        let shouldHide = !arrow && cursor.supported && !cursor.degraded && globalMonitorActive
-        // Window translation and animation sampling are independent. Always honor
-        // poseRate during continuous movement, including near screen edges.
+        let shouldHide = !menuBar && !arrow && cursor.supported && !cursor.degraded && globalMonitorActive
+        // A translated frame keeps its old offset. Resample when moving
+        // close enough to an edge that the previous pose could be clipped.
+        let margin = panel.frame.width/2
+        let canTranslate = rect.insetBy(dx:margin,dy:margin).contains(pos)
         let trackingMouse = pos != lastPosition || now-lastInput<0.15
-        let poseRate = power ? 18.0 : min(60,Double(maxRate)/2)
-        if !suspended && !prefsChanged && !changed && action<0 && press==0 &&
+        // During a drag the paws and ears can reverse within two frames.
+        // Keep general movement at half refresh. Use every other 45 Hz
+        // energy tick for a drag rather than rounding 18 Hz down to 15.
+        let dragging = buttons & 1 != 0 && lastIndex == 13
+        let expressive = dragging || lastIndex == 12 || now-lastDrag < 0.5
+        let poseRate = expressive ? (power ? 22.5 : 60.0) : (power ? 18.0 : min(60,Double(maxRate)/2))
+        if !switchedDisplay && !suspended && !prefsChanged && !changed && action<0 && press==0 &&
             buttons==previousButtons && (wheel==0 || lastIndex==15) && trackingMouse &&
-            lastIndex != 6 && now-lastPaint < 0.90/poseRate && panel.isVisible {
+            (pos == lastPosition || canTranslate) && lastIndex != 6 && now-lastPaint < 0.90/poseRate && panel.isVisible {
             let h=panel.frame.width/2
             let target=CGPoint(x:floor(pos.x)-h,y:floor(pos.y)-h)
             if target != panel.frame.origin {panel.setFrameOrigin(target)}
@@ -397,17 +395,20 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindo
         let asleep=frame.index==6 && frame.quiet
         let hz:Int
         if trackingMouse {hz=maxRate}
+        // A stationary grip still has a fast forepaw beat. Keep the same
+        // detail through touchdown and the short eye/ear movements.
+        else if frame.index == 12 || frame.index == 13 || now-lastDrag < 0.5 {hz=power ? 24:60}
         else if asleep {hz=power ? 2:4}
         else if frame.quiet {hz=power ? 5:9}
         else if frame.index>=16 || frame.index==5 || frame.index==4 {hz=power ? 10:16}
-        else if buttons != 0 && frame.index==lastIndex && now-lastInput>0.35 {hz=power ? 6:12}
+        else if buttons != 0 && frame.index != 13 && frame.index==lastIndex && now-lastInput>0.35 {hz=power ? 6:12}
         else {hz=power ? 18:32}
         setRate(hz)
-        if frame.index==12 && lastIndex != 12 {playVoice(true)}
+        if frame.data.count > 6 + Int(frame.data[5]) { lastDrag=now }
         lastIndex=frame.index
         lastPosition=pos;lastTick=now;previousButtons=buttons
         action = -1;press=0;wheel=0;ticks+=1
-        if frame.meow {playVoice()}
+        if let cue = frame.cue { playVoice(cue) }
         let half=ceil(size*(0.77+0.56*max(1,Double(art[5])/100))+4)
         let origin=CGPoint(x:floor(pos.x)-half,y:floor(pos.y)-half)
         if panel.frame.width != half*2 {
@@ -482,7 +483,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindo
         }catch {NSApp.presentError(error)}
         sync()
     }
-    @objc func toggle(){paused.toggle();if !paused {renderFailures=0;renderErrorPaused=false};hidePet();setRate(30);status.button?.appearsDisabled=paused;sync()}
+    @objc func toggle(){paused.toggle();if paused {voices.stop()};if !paused {renderFailures=0;renderErrorPaused=false};hidePet();setRate(30);status.button?.appearsDisabled=paused;sync()}
     @objc func setCoat(_ i:NSMenuItem){defaults.set(i.tag,forKey:"coat");sync()}
     @objc func setSize(_ i:NSMenuItem){defaults.set(sizes[i.tag],forKey:"size");sync()}
     @objc func setRest(_ i:NSMenuItem){defaults.set(rests[i.tag],forKey:"nap");sync()}
@@ -511,12 +512,14 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindo
     }
     func applicationShouldHandleReopen(_ sender:NSApplication,hasVisibleWindows flag:Bool)->Bool {openPlayground();return true}
     func windowWillClose(_ n:Notification){
+        voices.stopPreview()
         web?.stopLoading()
         web?.configuration.userContentController.removeScriptMessageHandler(forName:"pet")
         web?.navigationDelegate=nil;playground?.contentView=nil;web=nil;playground=nil;activePainter?.trim()
     }
     func webView(_ webView: WKWebView, didFinish navigation:WKNavigation!){
         sync()
+        if inactive { webView.evaluateJavaScript("window.desktopSleep?.(true)") }
         if webTest {
             let script = """
             (()=>{ document.getElementById('goSheet').click(); document.getElementById('bones').click();
@@ -552,7 +555,17 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindo
     func userContentController(_ u:WKUserContentController,didReceive message:WKScriptMessage){
         guard message.frameInfo.isMainFrame, message.frameInfo.request.url?.isFileURL==true,
               let m=message.body as? [String:Any] else{return}
-        if m["voice"] as? Bool == true {playVoice(m["rumble"] as? Bool == true);return}
+        if m["stopPreview"] as? Bool == true { voices.stopPreview();return }
+        if let v=VoicePlayer.percentage(m["soundVolume"]) {
+            defaults.set(v,forKey:"soundVolume")
+            pref["soundVolume"]=v
+            voices.setVolume(v)
+            if m.count==1 { return }
+        }
+        if m["voice"] as? Bool == true {
+            if let value = m["cue"] as? Int, let cue = VoiceCue(rawValue: value) { playVoice(cue, preview:true) }
+            return
+        }
         if let b=m["login"] as? Bool, b != (SMAppService.mainApp.status == .enabled){toggleLogin();return}
         let limits=["iris":5,"pattern":5,"band":5,"accessory":4,"voiceID":3]
         for (k,maxVal) in limits {if let v=m[k] as? Int,(0...maxVal).contains(v){defaults.set(v,forKey:k)}}
@@ -573,11 +586,17 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindo
         }
     }
     func applicationWillTerminate(_ n:Notification){
-        timer?.invalidate();cancelCursorRecovery();volume.stop();_ = cursor.show();panel?.orderOut(nil)
+        voices.stop()
+        pet?.finishRest()
+        signals.forEach { $0.cancel() }
+        signals.removeAll()
+        web?.configuration.userContentController.removeScriptMessageHandler(forName:"pet")
+        timer?.invalidate();timer=nil;cancelCursorRecovery()
+        volume.stop();_ = cursor.show();panel?.orderOut(nil)
         for monitor in monitors {NSEvent.removeMonitor(monitor)}
         hotkey=nil
     }
-    func verify(){
+    func verify(headless: Bool = false){
         precondition(FullscreenGuard.covers(CGRect(x:100,y:0,width:1920,height:1080),CGRect(x:100,y:0,width:1920,height:1080)))
         precondition(!FullscreenGuard.covers(CGRect(x:100,y:30,width:1920,height:1050),CGRect(x:100,y:0,width:1920,height:1080)))
         // P1-06 CursorControl pairing, failure degradation, and show retries
@@ -628,8 +647,13 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindo
         a[0]=17.0;a[1]=130
         precondition(painter?.frame(a)?.index==7)
         painter?.reset()
+        if let probe = activePainter {
+            probe.verifyInteractions()
+            probe.reset()
+        } else { preconditionFailure("Missing interaction engine") }
         let vs=volume.sample()
-        print("Background support=\(cursor.supported), output properties=\(vs?.properties.count ?? 0)")
+        if !headless { print("Background support=\(cursor.supported)") }
+        print("Output properties=\(vs?.properties.count ?? 0)")
         let url=Bundle.main.url(forResource:"meow",withExtension:"wav")!
         precondition(petVoices.count+8==colors.count)
         var recordings=Set<String>()
@@ -647,7 +671,33 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindo
            let sound=try! AVAudioPlayer(contentsOf:Bundle.main.url(forResource:name,withExtension:"wav")!)
            precondition(sound.duration>0.4)
         }
-        print("Voice selection and decode 16/16 PASS")
+        guard let js=activePainter?.js else { preconditionFailure("Missing voice engine") }
+        var mixes=0
+        for coat in [0,8,9,10,11,12,13] {
+            for variant in 0..<(coat == 0 ? 3 : 1) {
+                for event in [VoiceCue.call,.pet,.tap,.lift,.land] {
+                    let name=voiceName(coat:coat,reply:event.reply,variant:variant)
+                    let data=try! Data(contentsOf:Bundle.main.url(forResource:name,withExtension:"wav")!)
+                    let wave=VoicePlayer.render(data,cue:event,coat:coat,variant:variant,js:js)!
+                    let audio=try! AVAudioPlayer(data:wave)
+                    precondition(wave.suffix(2)==Data([0,0]) && audio.duration>0.19)
+                    if event == .tap { precondition(abs(audio.duration-0.22)<0.002) }
+                    if event == .land { precondition(abs(audio.duration-0.31)<0.002) }
+                    if event == .lift { precondition(abs(audio.duration-0.28)<0.002) }
+                    mixes+=1
+                }
+            }
+        }
+        print("Voice selection and decode 16/16, \(mixes) envelopes PASS")
+        precondition(VoicePlayer.percentage(true) == nil && VoicePlayer.percentage(101) == nil)
+        precondition(VoicePlayer.percentage(-1) == nil && VoicePlayer.percentage(22.5) == nil)
+        for v in [0,1,50,100] {
+            precondition(VoicePlayer.percentage(v) == v)
+            voices.setVolume(v)
+            precondition(voices.volume == v)
+        }
+        voices.recover()
+        precondition(voices.cue == nil)
         let audio=try! AVAudioPlayer(contentsOf:url)
         print("Audio: \(audio.duration)s")
         let ctx=CGContext(data:nil,width:1024,height:1280,bitsPerComponent:8,bytesPerRow:4096,space:CGColorSpaceCreateDeviceRGB(),bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue)!
@@ -665,8 +715,13 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindo
         let png=NSBitmapImageRep(cgImage:ctx.makeImage()!).representation(using:.png,properties:[:])!
         try! png.write(to:URL(fileURLWithPath:FileManager.default.currentDirectoryPath+"/.build/native.png"))
         print("Native render 20/20 PASS")
-        NSApp.terminate(nil)
+        if !headless { NSApp.terminate(nil) }
     }
+}
+// Run the same offscreen suite without connecting to the window server.
+if CommandLine.arguments.contains("--verify") && CommandLine.arguments.contains("--headless") {
+    Controller().verify(headless: true)
+    exit(0)
 }
 let app=NSApplication.shared
 app.setActivationPolicy(.accessory)

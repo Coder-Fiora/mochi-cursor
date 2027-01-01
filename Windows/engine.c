@@ -47,6 +47,33 @@ void mochi_reset(Engine *e) {
     JS_FreeValue(e->ctx, result);
 }
 
+// Run the shared envelope only on a sound event. The private WAV copy
+// may shrink when a cue is trimmed, but never grows beyond the resource.
+size_t mochi_voice(Engine *e, int cue, int coat, int variant, char *wave, size_t length, int volume) {
+    if (!e || !e->ctx || !wave || length<44 || length>262144 ||
+        cue<1 || cue>5 || coat<0 || coat>13 || variant<0 || variant>2 || volume<0 || volume>100) return 0;
+    JSContext *ctx = e->ctx;
+    JSValue global = JS_GetGlobalObject(ctx);
+    JSValue fn = JS_GetPropertyStr(ctx,global,"voiceWave");
+    JSValue bytes = JS_NewUint8ArrayCopy(ctx,(const uint8_t*)wave,length);
+    JSValue args[] = {bytes,JS_NewInt32(ctx,cue),JS_NewInt32(ctx,coat),JS_NewInt32(ctx,variant),JS_NewInt32(ctx,volume)};
+    JSValue value = JS_IsException(bytes) ? JS_EXCEPTION : JS_Call(ctx,fn,JS_UNDEFINED,5,args);
+    size_t written = 0;
+    if (!JS_IsException(value) && JS_GetTypedArrayType(value)==JS_TYPED_ARRAY_UINT8) {
+        size_t count=0;
+        const uint8_t *data = JS_GetUint8Array(ctx,&count,value);
+        if (data && count>=44 && count<=length) {
+            memcpy(wave,data,count);
+            written=count;
+        }
+    }
+    for (int i=0; i<5; ++i) JS_FreeValue(ctx,args[i]);
+    JS_FreeValue(ctx,value);
+    JS_FreeValue(ctx,fn);
+    JS_FreeValue(ctx,global);
+    return written;
+}
+
 int mochi_frame(Engine *e, const double input[23], double *out, size_t capacity) {
     if (!e || !e->ctx || !out || capacity < 7) return 0;
     JSContext *ctx = e->ctx;

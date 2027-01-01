@@ -20,8 +20,26 @@ def measure(pid,seconds,prior=()):
         end=next((r[2] for r in samples[-1] if r[0]==a),t)
         cpu+=(end-t)*100/dt
     print('process',pid,'main MiB',round(stats.mean(a[0][1] for a in samples),2),'total MiB',round(stats.mean(sum(r[1] for r in a) for a in samples),2),'avg CPU %',round(cpu,2),'last',samples[-1],flush=True)
+def measure_verify(app):
+    """Sample only our own offscreen verification child. No desktop, WebKit or ps."""
+    executable=pathlib.Path(app).resolve()/'Contents/MacOS/Mochi'
+    samples=[]
+    with sp.Popen([str(executable),'--verify','--headless']) as child:
+        while child.poll() is None:
+            row=sp.check_output(['.build/v2/meter',str(child.pid)],text=True).split()
+            if row:
+                samples.append(float(row[2]))
+            time.sleep(.1)
+        if child.returncode:
+            raise SystemExit(child.returncode)
+    if not samples:
+        raise SystemExit('No physical footprint samples from meter')
+    print('PASS offscreen verification only, samples',len(samples),
+          'mean MiB',round(stats.mean(samples),2),'peak MiB',round(max(samples),2))
+
 if __name__=='__main__':
-    if sys.argv[1].isdigit(): measure(int(sys.argv[1]),int(sys.argv[2]))
+    if sys.argv[1]=='--headless': measure_verify(sys.argv[2])
+    elif sys.argv[1].isdigit(): measure(int(sys.argv[1]),int(sys.argv[2]))
     else:
         for play in (False,True):
             prior=webIds()

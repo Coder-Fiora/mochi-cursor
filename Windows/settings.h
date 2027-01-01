@@ -50,12 +50,8 @@ struct Option {
     int value;
     std::vector<const wchar_t*> labels;
 };
-// 110..113 are the original cat voices. Other pets have consecutive call/reply pairs.
-inline int voiceResource(int coat,bool reply,int catVariant) {
-    if(coat>=8 && coat<14)return 114+2*(coat-8)+int(reply);
-    return reply?113:110+catVariant;
-}
 struct Settings {
+    static constexpr int volumeIndex=15;
     std::vector<Option> options={
         {L"Coat",L"宠物与毛色",0,{L"黑芝麻",L"焦糖橘",L"奶油白",L"蓝莓灰",L"海盐布偶",L"焦糖三花",L"奶牛牛",L"银虎斑美短",L"柴犬",L"柯基",L"垂耳兔",L"仓鼠",L"小狐狸",L"小熊猫"}},
         {L"Size",L"大小",2,{L"44",L"56",L"68",L"88",L"114",L"142"}},
@@ -68,9 +64,11 @@ struct Settings {
         {L"Distance",L"跟随距离",2,{L"50%",L"75%",L"100%",L"125%",L"160%"}},
         {L"Voice",L"叫声",0,{L"喵呜",L"短叫",L"轻声",L"随机"}},
         {L"Sound",L"开启音效",1,{}},{L"Purr",L"轻晃时回应",1,{}},{L"Antics",L"随机小动作",1,{}},
-        {L"Eco",L"节能模式",0,{}},{L"Full",L"全屏时暂停",1,{}}
+        {L"Eco",L"节能模式",0,{}},{L"Full",L"全屏时暂停",1,{}},
+        {L"SoundVolume",L"音效音量",10,{L"0%",L"10%",L"20%",L"30%",L"40%",L"50%",L"60%",L"70%",L"80%",L"90%",L"100%"}}
     };
     int get(int i)const{return options[i].value;}
+    int soundVolume()const{return get(volumeIndex)*10;}
     bool enabled(int cmd)const{return get(10+cmd-Sound)!=0;}
     void load() {
         for(auto& o:options) {
@@ -125,6 +123,10 @@ struct Settings {
         const wchar_t* labels[]={L"待机",L"散步",L"奔跑",L"坐下",L"加载",L"趴下",L"睡觉",L"醒来",L"左爪",L"右爪",L"双爪",
             L"转晕摔倒",L"轻晃转身",L"伸懒腰",L"叫声",L"打滚",L"舔毛",L"挠耳朵",L"打哈欠",L"踩奶"};
         for(int i=0;i<20;i++)add(motions,Demo+i,labels[i]);
+        const auto& volume=options[volumeIndex];
+        auto levels=group(volume.title);
+        for(int i=0;i<int(volume.labels.size());++i)
+            add(levels,Choice+volumeIndex*choiceStride+i,volume.labels[i],volume.value==i);
         line();
         for(int i=Sound;i<=Fullscreen;i++) add(root,i,options[10+i-Sound].title,enabled(i));
         add(root,Dot,L"普通箭头换成红点（本次运行）",dot);

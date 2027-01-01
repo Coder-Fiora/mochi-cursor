@@ -154,3 +154,81 @@ for(const coat of [13,12,0]){
  }
 }
 console.log('PASS P2-01/R2-P2-01 4-edge clamping, P2-04 same-frame input, and R2-P2-03 drag chord release')
+
+// Compare the projected joints that actually reach the renderer, including
+// the last partial blend. The first 6 chains are tail, spine and four legs.
+function joints(s,coat){
+ const data=draw(s.key,s.t,s.yaw,coat,true,s.sign,s.transition,s.motion)
+ const pts=[]
+ for(let i=0;i<data.length && pts.length<32;i+=4+data[i+3]){
+   if(data[i]!==0x52e1ec || data[i+2]!==1.08)continue
+   for(let j=i+4;j<i+4+data[i+3];j+=3)pts.push([data[j+1],data[j+2]])
+ }
+ assert.equal(pts.length,32)
+ return pts
+}
+{
+ let worst=0,worstSwitch=0,changes=0
+ const scenes=[
+   // Fast movement, press, drag, wheel and a click halfway through the roll.
+   t=>[Math.max(t-.65,0)*500,-950*t,t>.4&&t<.65?1:t>1.04&&t<1.25?2:0,t>.80&&t<.83?1:0],
+   t=>[0,0,t>.1&&t<.25?1:t>=.25&&t<.49?3:t>=.49&&t<.6?2:0,0],
+   // Interrupt a transition before it has finished, including same-paw retriggers.
+   t=>[120*t,0,t>.20&&t<.25?1:t>=.25&&t<.30?3:t>=.30&&t<.35?2:t>.38&&t<.5?2:0,0],
+   t=>[Math.min(1,t)*500,0,t>.1&&t<.85?1:0,0]
+ ]
+ for(const coat of [0,8,9,10,11,12,13])for(const scene of scenes){
+    const p=new Player()
+    let prev,key
+    for(let i=0;i<96;i++){
+      const [x,y,mask,wheel]=scene(i/60)
+      const s=p.update(i/60,x,y,mask,0,wheel,false,25,-1,coat),cur=joints(s,coat)
+      if(prev){
+        const step=Math.max(...cur.map(([a,b],j)=>Math.hypot(a-prev[j][0],b-prev[j][1])))
+        worst=Math.max(worst,step)
+        if(key!==s.key){changes++;worstSwitch=Math.max(worstSwitch,step)}
+      }
+      if(scene===scenes[3] && i===51){assert.ok(!s.drag);assert.notEqual(s.key,'stretch')}
+      prev=cur;key=s.key
+    }
+ }
+ assert.ok(changes>=70)
+ assert.ok(worstSwitch<10,'jump on change: '+worstSwitch)
+ assert.ok(worst<22,'jump within a clip: '+worst)
+ console.log('PASS interrupted motion, '+changes+' switches, peak switch displacement '+worstSwitch.toFixed(2))
+}
+{
+ // Sudden reversals should not turn a full half-circle in a single sample.
+ for(const fps of [30,60,120]){
+   const p=new Player();let s=sample(p,0)
+   for(let i=1;i<fps*2;i++){
+      const next=sample(p,i/fps,100+Math.min(i,2*fps-i)*940/fps)
+      assert.ok(Math.abs(next.yaw-s.yaw)<=12/fps+1e-6)
+      s=next
+   }
+   assert.ok(Math.sin(s.yaw)<-.99)
+ }
+ // Hunting across the back view during a fall must not flip the rig.
+ for(const yaw of [-3,-1.2,0,1.4,3]){
+   let old=Mochi.pose('dizzy',0,yaw)
+   for(let i=1;i<=360;i++){
+     const cur=Mochi.pose('dizzy',i/360,yaw)
+     for(const k of ['yaw','gaze'])assert.ok(Math.abs(cur[k]-old[k])<.22)
+     old=cur
+   }
+ }
+ console.log('PASS rate-independent turn limit and continuous fall')
+}
+
+{
+ const p=new Player()
+ const volume=(time,coat)=>p.update(time,0,0,0,0,0,true,25,-1,coat).sound
+ assert.ok(volume(1,8))
+ assert.ok(!volume(1.1,8))
+ assert.ok(volume(1.15,9))
+ assert.ok(!volume(1.2,9))
+ assert.ok(volume(1.21,0))
+ assert.ok(!volume(1.22,6))
+ assert.ok(volume(1.51,6))
+ console.log('PASS volume cooldown follows the pet and survives cat colour changes')
+}

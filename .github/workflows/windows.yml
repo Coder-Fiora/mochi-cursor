@@ -18,6 +18,13 @@ jobs:
         run: |
           node Tests/engine.cjs
           node Tests/contract.cjs
+          for suite in interactions envelopes round4 round5 round6 round7 round8; do
+            node "Tests/$suite.cjs"
+          done
+          python3 package_web.py
+          MOCHI_PACKAGED=1 node Tests/stage.cjs
+          swiftc Native/System.swift Tests/DesktopTests.swift -o .build/desktop-tests
+          .build/desktop-tests
       - name: Run VolumeObserver unit tests (ASan)
         run: |
           mkdir -p .build
@@ -45,6 +52,7 @@ jobs:
         run: |
           node Tests/engine.cjs
           node Tests/contract.cjs
+          node Tests/round8.cjs
       - name: Build and test native Windows package
         run: ./Windows/build.ps1
       - name: Check desktop startup, tray pause and clean exit

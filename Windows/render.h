@@ -8,7 +8,7 @@
 #include <windows.h>
 #include <objidl.h>
 #include <gdiplus.h>
-#include "engine.h"
+#include "voice.h"
 
 namespace mochi {
 using namespace Gdiplus;
@@ -131,20 +131,24 @@ public:
         count=mochi_frame(js.get(),args,data.data(),data.size());
         if(count<=6 || !std::all_of(data.begin(),data.begin()+count,[](double n){return std::isfinite(n);}))return false;
         auto okInt=[](double v,int lo,int hi){return std::trunc(v)==v && v>=double(lo) && v<=double(hi);};
-        return okInt(data[3],0,2) && okInt(data[4],0,19) && okInt(data[5],0,count-6);
+        return okInt(data[2],0,5) && okInt(data[3],0,2) && okInt(data[4],0,19) && okInt(data[5],0,count-6);
     }
     bool hasToy() const {return 6+int(data[5])<count;}
     double x() const {return data[0];}
     double y() const {return data[1];}
     int action() const { return int(data[4]); }
     int quiet() const { return int(data[3]); }
-    bool sound() const { return data[2]!=0; }
+    int sound() const { return int(data[2]); }
+    bool voiceMix(int cue,int coat,int variant,std::string& wav,int volume=100) const {
+        return mixWave(js.get(),wav,cue,coat,variant,volume);
+    }
     bool draw(Graphics& g,float centerX,float centerY,float scale,int size,bool centered=false) {
         g.SetSmoothingMode(SmoothingModeAntiAlias);
         g.SetPixelOffsetMode(PixelOffsetModeHalf);
         int end=6+int(data[5]);
-        for(int pass=0;pass<2;++pass) {
-            if(pass && end==count) break;
+        // Yarn behind the paws, including when screen clamping pushes
+        // the pet back across the cursor. Keep the pointer dot on top.
+        for(int pass=(end<count);pass>=0;--pass) {
             auto saved=g.Save();
             g.TranslateTransform(centerX+(pass||centered?0:float(data[0])*scale),
                                  centerY+(pass||centered?0:float(data[1])*scale));
